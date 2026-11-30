@@ -261,21 +261,25 @@ Before replacing an algorithm, check which certificates and connections use whic
 Whether a connection is protected against attackers who record traffic now to decrypt it later depends on its key exchange.
 Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default with Go 1.27. Peers without support fall back to classical key exchange (`X25519` etc.).
 
-- **Go applications**: pass `mtls.LogConnection(nil)` as `OnConnection` in `mtls.Config` to log every connection whose peer passed verification.
+- **Go applications**: log the algorithms of every connection whose handshake completed (after confirming that the peer holds its certificate's private key).
   Filter on the attribute `category=tls`; the `peer` of lines with `hybrid_key_exchange=false` still connects with classical key exchange.
+  - Receiving side (server): pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server`. Logs once per connection.
+  - Connecting side (client): add `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` to the request context. Logs once per handshake (not when a connection is reused).
 
   ```go
-  cfg, err := mtls.NewServerTLSConfig(mtls.Config{
+  srv := &http.Server{
+  	TLSConfig: cfg, // mtls.NewServerTLSConfig(...)
+  	ConnState: mtls.ObserveConnState(mtls.LogConnection(nil)),
   	// …
-  	OnConnection: mtls.LogConnection(nil),
-  })
+  }
   ```
 
   ```text
   INFO mtls: connected category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
   ```
 
-  To count instead of log, pass your own function to `OnConnection` (it receives `mtls.ConnectionInfo`). It is called during the handshake, so do not do slow work in it.
+  `LogConnection` writes one line per connection (handshake). On servers with many peers that reconnect every time (health checks etc.), pass your own function instead (it receives `mtls.ConnectionInfo`) and count per peer and algorithm.
+  `HybridKeyExchange` is true only for key exchanges that combine classical cryptography with ML-KEM (ML-KEM alone is false).
 
 - **Software using OpenSSL, such as nginx and curl**: whether it uses hybrid key exchange depends on the OpenSSL version.
   OpenSSL 3.5 and later prefer `X25519MLKEM768` by default. 3.4 and earlier do not support it and use classical key exchange (Debian 12 ships OpenSSL 3.0, as do the playground's nginx and curl).

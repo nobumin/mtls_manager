@@ -70,7 +70,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Rotating the root CA | Trust the old and new roots side by side, switch, then remove the old one. Communication does not stop ([operations guide](operations.md#rotating-the-root-ca)) |
 | Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
 | Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange |
-| Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every connection with `OnConnection` in `mtls.Config` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
+| Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
 
 ### Principles
 

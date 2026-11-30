@@ -72,11 +72,12 @@ func KeyTypeOf(pub crypto.PublicKey) string {
 	return "unknown"
 }
 
-// IsHybridKeyExchange は、TLS の鍵交換が耐量子のハイブリッド（または ML-KEM）方式かを返す。
+// IsHybridKeyExchange は、TLS の鍵交換が耐量子のハイブリッド方式（従来の方式と ML-KEM の組み合わせ）かを返す。
+// ML-KEM 単体（tls.MLKEM1024）は、ハイブリッドではないので false。
 // 通信を保存しておき後で解読する攻撃に備えられているかの判断に使う（表示・記録用）。
 func IsHybridKeyExchange(id tls.CurveID) bool {
 	switch id {
-	case tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024, tls.MLKEM1024:
+	case tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024:
 		return true
 	}
 	return false

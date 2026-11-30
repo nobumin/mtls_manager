@@ -233,7 +233,7 @@ client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
 証明書が更新されると、再起動なしで新しい証明書を使います。動く例は `examples/go/` にあります。
-接続ごとの TLS の版・鍵交換の方式（耐量子のハイブリッドか）・相手の鍵の種類を記録するには、`OnConnection: mtls.LogConnection(nil)` を加えます（[運用ガイド](operations.md#使っている暗号の方式を確かめる)）。
+接続ごとの TLS の版・鍵交換の方式（耐量子のハイブリッドか）・相手の鍵の種類を記録するには、`http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します（[運用ガイド](operations.md#使っている暗号の方式を確かめる)）。
 
 ### nginx
 

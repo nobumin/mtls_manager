@@ -2,130 +2,176 @@ package mtls_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/testca"
 	"github.com/nobumin/mtls_manager/mtls"
 )
 
-// OnConnection に、相手の検証に成功した接続の方式が渡ること（サーバ側・クライアント側とも）。
-func TestOnConnection(t *testing.T) {
+// recorder は ConnectionInfo を集める。
+type recorder struct {
+	mu  sync.Mutex
+	got []mtls.ConnectionInfo
+}
+
+func (r *recorder) add(c mtls.ConnectionInfo) { r.mu.Lock(); r.got = append(r.got, c); r.mu.Unlock() }
+func (r *recorder) all() []mtls.ConnectionInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.got)
+}
+
+// observedServer は、握手を終えた接続を rec に記録する mTLS のサーバを起動する（app1 だけを許可する）。
+func observedServer(t *testing.T, iss *pki.Issuer, dir string, rec *recorder) string {
+	t.Helper()
+	f := writeLeaf(t, iss, dir, "api."+testca.Domain)
+	cfg, err := mtls.NewServerTLSConfig(mtls.Config{CertFile: f.cert, KeyFile: f.key, CAFile: f.ca, AllowedPeers: []string{"app1." + testca.Domain}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }),
+		ConnState: mtls.ObserveConnState(rec.add),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return ln.Addr().String()
+}
+
+func getTraced(hc *http.Client, url string, trace *httptrace.ClientTrace) error {
+	ctx := context.Background()
+	if trace != nil {
+		ctx = httptrace.WithClientTrace(ctx, trace)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	res, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	return res.Body.Close()
+}
+
+// 握手を終えた接続ごとに 1 回、サーバ側（ObserveConnState）とクライアント側（ClientTrace）で方式が記録される。
+// 同じ接続で要求を重ねても、記録は 1 回。
+func TestObserveConnStateAndClientTrace(t *testing.T) {
 	dir := t.TempDir()
 	iss := testca.NewIssuer(t, testca.Domain)
-	srvFiles := writeLeaf(t, iss, dir, "api."+testca.Domain)
-	cliFiles := writeLeaf(t, iss, dir, "app1."+testca.Domain)
+	var srvRec, cliRec recorder
+	addr := observedServer(t, iss, dir, &srvRec)
 
-	var mu sync.Mutex
-	var got []mtls.ConnectionInfo
-	record := func(c mtls.ConnectionInfo) {
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, c)
-	}
-
-	srvCfg, err := mtls.NewServerTLSConfig(mtls.Config{
-		CertFile: srvFiles.cert, KeyFile: srvFiles.key, CAFile: srvFiles.ca,
-		AllowedPeers: []string{"app1." + testca.Domain}, OnConnection: record,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := startServer(t, srvCfg)
-
-	// クライアント側は AllowedPeers を指定しない（VerifyConnection が無い設定でも呼ばれること）。
-	cliCfg, err := mtls.NewClientTLSConfig(mtls.Config{CertFile: cliFiles.cert, KeyFile: cliFiles.key, CAFile: cliFiles.ca, OnConnection: record})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cliCfg.ServerName = "api." + testca.Domain
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: cliCfg}, Timeout: 5 * time.Second}
-	res, err := hc.Get("https://" + addr + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = res.Body.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 2 {
-		t.Fatalf("OnConnection の呼び出し %d 回、2 回のはず: %+v", len(got), got)
-	}
-	for _, c := range got {
-		want := "app1." + testca.Domain
-		if !c.Server {
-			want = "api." + testca.Domain
-		}
-		if !slices.Equal(c.PeerNames, []string{want}) {
-			t.Errorf("server=%v: PeerNames = %v、%s のはず", c.Server, c.PeerNames, want)
-		}
-		if c.Version != "TLS 1.3" || c.KeyExchange != "X25519MLKEM768" || !c.HybridKeyExchange {
-			t.Errorf("server=%v: 方式 %+v、TLS 1.3 / X25519MLKEM768 のはず（Go の既定）", c.Server, c)
-		}
-		if c.PeerKeyType != "ecdsa-p256" || c.PeerSignature == "" {
-			t.Errorf("server=%v: 相手の鍵 %q / 署名 %q", c.Server, c.PeerKeyType, c.PeerSignature)
+	f := writeLeaf(t, iss, dir, "app1."+testca.Domain)
+	hc := client(t, f, "api."+testca.Domain)
+	for range 3 { // keep-alive で同じ接続を使い回す
+		if err := getTraced(hc, "https://"+addr+"/", mtls.ClientTrace(cliRec.add)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got[0].Server == got[1].Server {
-		t.Errorf("サーバ側とクライアント側で 1 回ずつ呼ばれるはず: %+v", got)
+
+	for _, tc := range []struct {
+		name   string
+		got    []mtls.ConnectionInfo
+		server bool
+		peer   string
+	}{
+		{"サーバ側", srvRec.all(), true, "app1." + testca.Domain},
+		{"クライアント側", cliRec.all(), false, "api." + testca.Domain},
+	} {
+		if len(tc.got) != 1 {
+			t.Fatalf("%s: 記録 %d 件、接続ごとに 1 件のはず: %+v", tc.name, len(tc.got), tc.got)
+		}
+		c := tc.got[0]
+		if c.Server != tc.server || !slices.Equal(c.PeerNames, []string{tc.peer}) {
+			t.Errorf("%s: server=%v peer=%v", tc.name, c.Server, c.PeerNames)
+		}
+		if c.Version != "TLS 1.3" || c.KeyExchange != tls.X25519MLKEM768.String() || !c.HybridKeyExchange {
+			t.Errorf("%s: 方式 %+v、TLS 1.3 / X25519MLKEM768 のはず（Go の既定）", tc.name, c)
+		}
+		if c.PeerKeyType != pki.KeyECDSAP256 || c.PeerSignature == "" {
+			t.Errorf("%s: 相手の鍵 %q / 署名 %q", tc.name, c.PeerKeyType, c.PeerSignature)
+		}
 	}
 }
 
-// 鍵交換を従来の方式に限ると、HybridKeyExchange が false になること。
-// 拒否した接続では OnConnection を呼ばないこと。
-func TestOnConnectionClassicalAndRejected(t *testing.T) {
+// 鍵交換を従来の方式に限ると、HybridKeyExchange が false になる。
+func TestObserveClassicalKeyExchange(t *testing.T) {
 	dir := t.TempDir()
 	iss := testca.NewIssuer(t, testca.Domain)
-	srvFiles := writeLeaf(t, iss, dir, "api."+testca.Domain)
-	allowed := writeLeaf(t, iss, dir, "app1."+testca.Domain)
-	denied := writeLeaf(t, iss, dir, "other."+testca.Domain)
+	var rec recorder
+	addr := observedServer(t, iss, dir, &rec)
 
-	var mu sync.Mutex
-	var got []mtls.ConnectionInfo
-	srvCfg, err := mtls.NewServerTLSConfig(mtls.Config{
-		CertFile: srvFiles.cert, KeyFile: srvFiles.key, CAFile: srvFiles.ca,
-		AllowedPeers: []string{"app1." + testca.Domain},
-		OnConnection: func(c mtls.ConnectionInfo) { mu.Lock(); got = append(got, c); mu.Unlock() },
-	})
-	if err != nil {
+	hc := client(t, writeLeaf(t, iss, dir, "app1."+testca.Domain), "api."+testca.Domain)
+	hc.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519} // 耐量子に対応していない相手を模す
+	if err := getTraced(hc, "https://"+addr+"/", nil); err != nil {
 		t.Fatal(err)
 	}
-	addr := startServer(t, srvCfg)
+	got := rec.all()
+	if len(got) != 1 || got[0].KeyExchange != "X25519" || got[0].HybridKeyExchange {
+		t.Fatalf("記録 %+v、X25519（ハイブリッドではない）の 1 件のはず", got)
+	}
+}
 
-	dial := func(f files) error {
-		cfg, err := mtls.NewClientTLSConfig(mtls.Config{CertFile: f.cert, KeyFile: f.key, CAFile: f.ca})
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.ServerName = "api." + testca.Domain
-		cfg.CurvePreferences = []tls.CurveID{tls.X25519} // 耐量子に対応していない相手を模す
-		hc := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}, Timeout: 5 * time.Second}
-		res, err := hc.Get("https://" + addr + "/")
-		if err != nil {
-			return err
-		}
-		return res.Body.Close()
-	}
-	if err := dial(allowed); err != nil {
-		t.Fatal(err)
-	}
-	if err := dial(denied); err == nil {
+// 握手が成功しなかった接続は記録しない。
+//   - 許可していない相手
+//   - 許可した相手の証明書を、その秘密鍵を持たずに出した相手（証明書は秘密ではないので、第三者も手に入れられる）
+func TestObserveSkipsFailedHandshakes(t *testing.T) {
+	dir := t.TempDir()
+	iss := testca.NewIssuer(t, testca.Domain)
+	var rec recorder
+	addr := observedServer(t, iss, dir, &rec)
+
+	denied := client(t, writeLeaf(t, iss, dir, "other."+testca.Domain), "api."+testca.Domain)
+	if err := getTraced(denied, "https://"+addr+"/", nil); err == nil {
 		t.Fatal("許可していない相手が通った")
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 1 {
-		t.Fatalf("OnConnection の呼び出し %d 回、許可した 1 件だけのはず: %+v", len(got), got)
+	// app1 の証明書と、別の鍵を組にする。
+	app1 := writeLeaf(t, iss, dir, "app1."+testca.Domain)
+	certs, err := pki.LoadCerts(app1.cert)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got[0].KeyExchange != "X25519" || got[0].HybridKeyExchange {
-		t.Errorf("方式 %+v、X25519（ハイブリッドではない）のはず", got[0])
+	otherKey, err := pki.GenerateKey(pki.KeyECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stolen := tls.Certificate{PrivateKey: otherKey}
+	for _, c := range certs {
+		stolen.Certificate = append(stolen.Certificate, c.Raw)
+	}
+	caPEM, err := os.ReadFile(app1.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	imposter := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, ServerName: "api." + testca.Domain, MinVersion: tls.VersionTLS13,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &stolen, nil },
+	}}}
+	if err := getTraced(imposter, "https://"+addr+"/", nil); err == nil {
+		t.Fatal("秘密鍵を持たない相手が通った")
+	}
+
+	if got := rec.all(); len(got) != 0 {
+		t.Fatalf("握手が成功しなかった接続を記録した: %+v", got)
 	}
 }
 

@@ -23,7 +23,7 @@ func TestKeyTypeOf(t *testing.T) {
 
 func TestIsHybridKeyExchange(t *testing.T) {
 	for id, want := range map[tls.CurveID]bool{
-		tls.X25519MLKEM768: true, tls.SecP256r1MLKEM768: true, tls.SecP384r1MLKEM1024: true, tls.MLKEM1024: true,
+		tls.X25519MLKEM768: true, tls.SecP256r1MLKEM768: true, tls.SecP384r1MLKEM1024: true, tls.MLKEM1024: false,
 		tls.X25519: false, tls.CurveP256: false, 0: false,
 	} {
 		if got := IsHybridKeyExchange(id); got != want {
