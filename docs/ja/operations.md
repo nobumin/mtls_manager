@@ -238,6 +238,55 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 `mtls-agent check` は、トラストバンドルの期限切れ・期限が 1 日を切った・更新後のコマンドが失敗し続けている場合に、終了コード 1 を返します。
 連携の有効期限（既定 1 年）が 30 日を切ると、mtls-ca のログに警告が出ます。期限までに照合と承認をやり直してください。
 
+## 使っている暗号の方式を確かめる
+
+暗号の方式を入れ替える前に、どの証明書・どの接続がどの方式を使っているかを確かめます（[クリプト・アジリティ](security.md#クリプトアジリティ暗号の入れ替えへの備え)）。
+
+### 証明書の鍵の種類と署名方式
+
+- **各サーバ**: `mtls-agent check` が、末端の証明書・発行した中間 CA・信頼するルート CA の鍵の種類・署名方式・有効期限を表示します。
+  設定の `key_type` と今の証明書の鍵が違うときは、その旨を表示します（次の更新で入れ替わる）。
+
+  ```text
+  暗号の方式:
+    末端の証明書: 鍵 ecdsa-p256、署名 ECDSA-SHA256、有効期限 2026-12-01T09:00:00+09:00（web1.internal.example.com）
+    中間 CA: 鍵 ecdsa-p256、署名 ECDSA-SHA384、有効期限 2028-11-30T09:00:00+09:00（Example mTLS CA 2026）
+    ルート CA: 鍵 ecdsa-p384、署名 ECDSA-SHA384、有効期限 2036-11-28T09:00:00+09:00（Example Internal Root CA）
+  ```
+
+- **CA**: 管理画面の概要に、ルート CA・中間 CA の鍵の種類と署名方式、有効な証明書の鍵の種類ごとの枚数が出ます。
+
+### 接続ごとの鍵交換（耐量子のハイブリッドか）
+
+通信を保存しておき後で解読する攻撃に備えられているかは、接続ごとの鍵交換の方式で決まります。
+Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方式（`X25519MLKEM768`）を使います。相手が対応していなければ、従来の方式（`X25519` など）になります。
+
+- **Go のアプリ**: 握手を終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
+  属性 `category=tls` で絞り込み、`hybrid_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
+  - 受ける側（サーバ）: `http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します。接続ごとに 1 回記録します。
+  - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
+
+  ```go
+  srv := &http.Server{
+  	TLSConfig: cfg, // mtls.NewServerTLSConfig(...)
+  	ConnState: mtls.ObserveConnState(mtls.LogConnection(nil)),
+  	// …
+  }
+  ```
+
+  ```text
+  INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
+  ```
+
+  `LogConnection` は接続（握手）ごとに 1 行出します。毎回つなぎ直す相手（ヘルスチェックなど）が多いサーバでは、ログではなく自分の関数を渡し（`mtls.ConnectionInfo` を受け取る）、相手と方式の組ごとに数えてください。
+  `HybridKeyExchange` は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
+
+- **nginx・curl などの OpenSSL を使うソフト**: ハイブリッド方式を使うかは OpenSSL の版で決まります。
+  OpenSSL 3.5 以降は、既定で `X25519MLKEM768` を優先します。3.4 以前は対応していないので、従来の方式になります（Debian 12 の OpenSSL は 3.0 系。playground の nginx・curl もこれ）。
+  - 版は `openssl version`（curl は `curl --version`）で確かめます。
+  - nginx は、`ssl_ecdh_curve` を指定しなければ（既定の `auto`）OpenSSL の既定に従います。実際の方式は、`log_format` に `$ssl_curve`（nginx 1.21.5 以降）を足すと接続ごとに記録できます。
+  - Go のアプリが受ける側なら、上の `LogConnection` のログで相手（curl・nginx）の方式が分かります。
+
 ## バックアップ
 
 | 対象 | 場所 | 内容 |

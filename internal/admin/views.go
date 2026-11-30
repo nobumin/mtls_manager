@@ -15,6 +15,7 @@ import (
 	"github.com/nobumin/mtls_manager/internal/eab"
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/logbuf"
+	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/store"
 )
 
@@ -54,6 +55,8 @@ func remaining(until time.Time, now time.Time) string {
 type caCertView struct {
 	Label     string
 	Subject   string
+	KeyType   string
+	Signature string
 	NotAfter  time.Time
 	Remaining string
 	Warn      bool
@@ -62,9 +65,15 @@ type caCertView struct {
 
 func newCACertView(label string, c *x509.Certificate, now time.Time, warnWithin time.Duration) caCertView {
 	return caCertView{
-		Label: label, Subject: c.Subject.String(), NotAfter: c.NotAfter, Remaining: remaining(c.NotAfter, now),
+		Label: label, Subject: c.Subject.String(), KeyType: pki.KeyTypeOf(c.PublicKey), Signature: c.SignatureAlgorithm.String(), NotAfter: c.NotAfter, Remaining: remaining(c.NotAfter, now),
 		Warn: c.NotAfter.Sub(now) < warnWithin, Permitted: c.PermittedDNSDomains,
 	}
+}
+
+// keyTypeCount は鍵の種類と、その鍵の有効な証明書の枚数。
+type keyTypeCount struct {
+	KeyType string
+	Count   int
 }
 
 type dashboardView struct {
@@ -81,6 +90,8 @@ type dashboardView struct {
 	EABKeys        int
 	LastIssued     time.Time
 	ExpiringSoon   int // 有効期間の残りが 1/3 を切ったまま、次の証明書が発行されていない名前の組
+	// KeyTypes は、有効な証明書（名前の組ごとに最新の 1 枚）の鍵の種類ごとの枚数（クリプト・アジリティの棚卸し用）。
+	KeyTypes []keyTypeCount
 }
 
 func (s *Server) dashboardData(*http.Request) (any, error) {
@@ -138,16 +149,33 @@ func (s *Server) dashboardData(*http.Request) (any, error) {
 			latest[key] = c
 		}
 	}
+	counts := map[string]int{}
 	for _, c := range latest {
 		life := c.NotAfter.Sub(c.NotBefore)
 		if c.NotAfter.After(now) && c.NotAfter.Sub(now) < life/3 {
 			v.ExpiringSoon++
 		}
+		if c.NotAfter.After(now) {
+			counts[leafKeyType(c.ChainPEM)]++
+		}
 	}
+	for k, n := range counts {
+		v.KeyTypes = append(v.KeyTypes, keyTypeCount{KeyType: k, Count: n})
+	}
+	slices.SortFunc(v.KeyTypes, func(a, b keyTypeCount) int { return strings.Compare(a.KeyType, b.KeyType) })
 	if v.ExpiringSoon > 0 {
 		v.Warnings = append(v.Warnings, fmt.Sprintf(i18n.T("更新が遅れている証明書が %d 件ある（有効期間の残りが 1/3 を切ったまま、次の証明書が発行されていない）。該当するサーバの mtls-agent を確認すること", "%d certificate(s) are overdue for renewal (less than 1/3 of the lifetime left with no newer certificate issued); check mtls-agent on those servers"), v.ExpiringSoon))
 	}
 	return v, nil
+}
+
+// leafKeyType は、証明書のチェーン（PEM）の先頭の鍵の種類を返す。読めなければ "unknown"。
+func leafKeyType(chainPEM []byte) string {
+	certs, err := pki.ParseCertsPEM(chainPEM)
+	if err != nil || len(certs) == 0 {
+		return "unknown"
+	}
+	return pki.KeyTypeOf(certs[0].PublicKey)
 }
 
 type certRow struct {

@@ -135,6 +135,17 @@ func check(path string) error {
 		fmt.Printf(i18n.T("名前:       %v\nシリアル:   %s\n有効期限:   %s\n更新予定:   %s\n", "Names:       %v\nSerial:      %s\nExpires:     %s\nRenewal at:  %s\n"),
 			st.Names, st.Serial, st.NotAfter.Local().Format(time.RFC3339), st.RenewAt.Local().Format(time.RFC3339))
 	}
+	if len(st.Algorithms) > 0 {
+		// クリプト・アジリティの棚卸し: どの証明書がどの鍵・署名方式か（方式の入れ替えの計画に使う）。
+		fmt.Println(i18n.T("暗号の方式:", "Algorithms:"))
+		for _, c := range st.Algorithms {
+			fmt.Printf(i18n.T("  %s: 鍵 %s、署名 %s、有効期限 %s（%s）\n", "  %s: key %s, signature %s, expires %s (%s)\n"),
+				c.Role, c.KeyType, c.Signature, c.NotAfter.Local().Format(time.RFC3339), c.Subject)
+		}
+		if leafKey := st.Algorithms[0].KeyType; leafKey != a.Config().KeyType {
+			fmt.Printf(i18n.T("  設定の key_type は %s（次の更新で入れ替わる）\n", "  key_type in the configuration is %s (switches at the next renewal)\n"), a.Config().KeyType)
+		}
+	}
 	if st.NeedsRenewal() {
 		fmt.Println(i18n.T("状態:       更新が必要 –", "Status:      renewal needed –"), st.Reason)
 		bad = true

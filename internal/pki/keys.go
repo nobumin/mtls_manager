@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -48,6 +49,38 @@ func GenerateKey(keyType string) (crypto.Signer, error) {
 	default:
 		return nil, fmt.Errorf(i18n.T("未対応の鍵の種類 %q（%v のいずれか）", "unsupported key type %q (one of %v)"), keyType, KeyTypes)
 	}
+}
+
+// KeyTypeOf は公開鍵の種類を、KeyTypes と同じ表記（"ecdsa-p256" など）で返す。
+// KeyTypes に無い強度の RSA は "rsa-<bit 数>"、扱えない鍵は "unknown" を返す（表示・記録用）。
+func KeyTypeOf(pub crypto.PublicKey) string {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		switch k.Curve {
+		case elliptic.P256():
+			return KeyECDSAP256
+		case elliptic.P384():
+			return KeyECDSAP384
+		case elliptic.P521():
+			return "ecdsa-p521"
+		}
+	case *rsa.PublicKey:
+		return fmt.Sprintf("rsa-%d", k.N.BitLen())
+	case ed25519.PublicKey:
+		return KeyEd25519
+	}
+	return "unknown"
+}
+
+// IsHybridKeyExchange は、TLS の鍵交換が耐量子のハイブリッド方式（従来の方式と ML-KEM の組み合わせ）かを返す。
+// ML-KEM 単体（tls.MLKEM1024）は、ハイブリッドではないので false。
+// 通信を保存しておき後で解読する攻撃に備えられているかの判断に使う（表示・記録用）。
+func IsHybridKeyExchange(id tls.CurveID) bool {
+	switch id {
+	case tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024:
+		return true
+	}
+	return false
 }
 
 // CheckPublicKey は証明書に載せてよい公開鍵か（種類と強度）を確かめる。

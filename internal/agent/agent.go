@@ -83,8 +83,41 @@ type Status struct {
 	Serial   string
 	NotAfter time.Time
 	RenewAt  time.Time
+	// Algorithms は、末端の証明書・発行した中間 CA・信頼するルート CA の鍵の種類と署名方式（クリプト・アジリティの棚卸し用）。
+	Algorithms []CertAlgorithm
 	// Reason は更新が必要な理由。空なら更新不要。
 	Reason string
+}
+
+// CertAlgorithm は証明書 1 枚の鍵の種類と署名方式。
+type CertAlgorithm struct {
+	// Role は「末端の証明書」「中間 CA」「ルート CA」（表示の言語に従う）。
+	Role    string
+	Subject string
+	// KeyType は鍵の種類（設定の key_type と同じ表記。例: "ecdsa-p256"）。
+	KeyType string
+	// Signature はこの証明書の署名方式（発行者の鍵で決まる。例: "ECDSA-SHA256"）。
+	Signature string
+	NotAfter  time.Time
+}
+
+func certAlgorithm(role string, c *x509.Certificate) CertAlgorithm {
+	return CertAlgorithm{Role: role, Subject: c.Subject.CommonName, KeyType: pki.KeyTypeOf(c.PublicKey), Signature: c.SignatureAlgorithm.String(), NotAfter: c.NotAfter}
+}
+
+// algorithms は、末端の証明書・それを発行した中間 CA・信頼するルート CA の方式を並べる。
+func (a *Agent) algorithms(leaf *x509.Certificate, inters []*x509.Certificate) []CertAlgorithm {
+	out := []CertAlgorithm{certAlgorithm(i18n.T("末端の証明書", "end-entity certificate"), leaf)}
+	for _, c := range inters {
+		if leaf.CheckSignatureFrom(c) == nil {
+			out = append(out, certAlgorithm(i18n.T("中間 CA", "intermediate CA"), c))
+			break
+		}
+	}
+	for _, r := range a.roots {
+		out = append(out, certAlgorithm(i18n.T("ルート CA", "root CA"), r))
+	}
+	return out
 }
 
 // NeedsRenewal は更新が必要かを返す。
@@ -102,6 +135,7 @@ func (a *Agent) Check(now time.Time) Status {
 		Exists: true, Names: leaf.DNSNames, Serial: serialHex(leaf), NotAfter: leaf.NotAfter,
 		RenewAt: renewAt(leaf, saved, a.cfg.Renew.Fraction),
 	}
+	st.Algorithms = a.algorithms(leaf, slices.Concat(certs[1:], a.intermediates(saved)))
 	key, err := pki.LoadPrivateKey(a.cfg.Output.Key)
 	if err != nil && a.cfg.Output.KeyFileMode() != 0o600 {
 		// 0640 の鍵は CheckPrivateFile を通らないので、権限を問わずに読む。

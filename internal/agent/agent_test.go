@@ -91,6 +91,18 @@ func TestObtainHTTP01AndCheck(t *testing.T) {
 	if st.NeedsRenewal() {
 		t.Fatalf("取得直後なのに更新が必要: %s", st.Reason)
 	}
+	// 末端・中間 CA・ルート CA の方式が並ぶ（クリプト・アジリティの棚卸し）。
+	if len(st.Algorithms) != 3 {
+		t.Fatalf("Algorithms %d 件、末端・中間 CA・ルート CA の 3 件のはず: %+v", len(st.Algorithms), st.Algorithms)
+	}
+	if got := st.Algorithms[0].KeyType; got != cfg.KeyType {
+		t.Errorf("末端の鍵の種類 %q、設定の %q のはず", got, cfg.KeyType)
+	}
+	for _, c := range st.Algorithms {
+		if c.KeyType == "" || c.KeyType == "unknown" || c.Signature == "" || c.NotAfter.IsZero() {
+			t.Errorf("方式が埋まっていない: %+v", c)
+		}
+	}
 	// 有効期間の 2/3 を過ぎたら更新が必要になる。
 	if later := a.Check(st.RenewAt.Add(time.Second)); !later.NeedsRenewal() {
 		t.Fatal("更新時期を過ぎても更新不要と判断した")
