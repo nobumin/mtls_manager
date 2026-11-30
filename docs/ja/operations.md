@@ -264,7 +264,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 - **Go のアプリ**: 握手を終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
   属性 `category=tls` で絞り込み、`hybrid_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
   - 受ける側（サーバ）: `http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します。接続ごとに 1 回記録します。
-  - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。
+  - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
 
   ```go
   srv := &http.Server{

@@ -264,7 +264,7 @@ Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default wit
 - **Go applications**: log the algorithms of every connection whose handshake completed (after confirming that the peer holds its certificate's private key).
   Filter on the attribute `category=tls`; the `peer` of lines with `hybrid_key_exchange=false` still connects with classical key exchange.
   - Receiving side (server): pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server`. Logs once per connection.
-  - Connecting side (client): add `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` to the request context. Logs once per handshake (not when a connection is reused).
+  - Connecting side (client): add `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` to the request context. Logs once per handshake (not when a connection is reused). With TLS 1.3, connections where the server rejects your certificate are also logged (the rejection shows up as a request error). What is logged is the server's certificate and the agreed key exchange, so the inventory of servers' algorithms is not affected.
 
   ```go
   srv := &http.Server{

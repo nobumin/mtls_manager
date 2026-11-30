@@ -90,6 +90,8 @@ func ObserveConnState(on func(ConnectionInfo)) func(net.Conn, http.ConnState) {
 
 // ClientTrace は、クライアント側で握手が成功するたびに on を呼ぶ httptrace.ClientTrace を返す。
 // 要求の context に httptrace.WithClientTrace で付ける。接続を使い回したときは握手が無いので呼ばれない。
+// TLS 1.3 では、クライアント側の握手はこちらの証明書を送った時点で完了するので、サーバがその証明書を拒否した接続も
+// 記録される（拒否は要求のエラーで分かる）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しない。
 func ClientTrace(on func(ConnectionInfo)) *httptrace.ClientTrace {
 	return &httptrace.ClientTrace{
 		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
