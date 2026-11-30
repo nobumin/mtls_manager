@@ -105,6 +105,7 @@ Do this when the root CA is close to expiring, when its key may have leaked, or 
    **Do not go to step 3 until every server is done.**
 3. Create an intermediate under the new root and switch the CA server to it (replace `root_cert` / `intermediate_cert` / `intermediate_key` in the configuration and restart).
    **Re-obtain the administrator certificate right away (`mtls-agent renew -force`) and import it into the browser again.** From the switch on, the admin UI accepts only certificates from the new root's hierarchy.
+   If the algorithm is broken, also change `key_type` of the administrator's mtls-agent to a different algorithm before re-obtaining ([next section](#when-an-algorithm-is-broken)).
 4. On every server, run `sudo systemctl reload mtls-agent` (renew now). If you wait instead, renewal happens within about 16 hours by default (2/3 of the lifetime).
    Check under "Algorithms:" that the end-entity certificate and the intermediate CA belong to the new hierarchy.
 5. On every server, set `ca_root` to the new root only, and restart mtls-agent, run `renew -force` and restart the applications as in step 2.
@@ -135,7 +136,7 @@ Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key
 | | Key leak | Algorithm broken |
 | --- | --- | --- |
 | New root CA and intermediate CA | Same algorithm is fine | Use **a different algorithm** (`mtlsctl -key-type`; e.g. RSA if ECDSA is broken). Avoid algorithms based on the same mathematics (ECDSA and Ed25519 are both elliptic-curve based) |
-| Server keys (`key_type`) | No change needed | Change to a different algorithm before step 4 (switches at the next renewal) |
+| Server and administrator keys (`key_type`) | No change needed | Change to a different algorithm (servers before step 4; the administrator when re-obtaining right after step 3). Certificates are public, so if the algorithm is broken badly enough that private keys can be derived from public keys, an attacker can pair a certificate that still has an old-algorithm key with its private key and impersonate its owner. Do not forget the administrators (especially `admin.operators`) |
 | Renewal in step 4 | Waiting is fine | **Do not wait**; renew every server now (`systemctl reload mtls-agent`) |
 | Federation announcement | Cannot be used | Cannot be used (signatures by the old root can be forged too). Ask each partner to suspend and redo the first federation (comparison and two-person approval) with the new root CA |
 | Revocation | Useful to assess damage | Cannot be relied on (forged certificates are not in the CA's records; the `mtls` library and mtls-agent do not check CRLs) |

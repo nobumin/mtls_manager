@@ -3,10 +3,10 @@
 # 通信を止めずに入れ替えられることを、各段階の後の check.sh で確かめ、かかった時間を表示する。
 #   1. オフラインの端末（ここでは mtls-manager のコンテナ）で、新しいルート CA と中間 CA を別の方式で作る
 #   2. 各サーバと管理者に新旧のルート CA を入れる（ca_root を変え、更新して ca.pem に新旧を書き出し、アプリを再起動する）
-#   3. CA を新しい中間 CA に切り替え、管理者の証明書をすぐ取り直す（管理画面は新しい系統の証明書だけを受け入れる）
+#   3. CA を新しい中間 CA に切り替え、管理者の証明書を新しい方式の鍵ですぐ取り直す（管理画面は新しい系統の証明書だけを受け入れる）
 #   4. 各サーバの鍵の種類（key_type）も別の方式にして、すぐ更新する
 #   5. 古いルート CA を外す
-# 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096。中間 CA と各サーバの鍵は、RSA なら rsa-3072、それ以外は ecdsa-p256）
+# 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096。中間 CA・各サーバ・管理者の鍵は、RSA なら rsa-3072、それ以外は ecdsa-p256）
 # ルート CA が変わるので、管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -73,14 +73,16 @@ m cp "$NEW/both.crt" /etc/mtls-agent-admin/root.crt
 sleep 3
 verify
 
-step "$(t "3/5 CA を新しい中間 CA に切り替え、管理者の証明書を取り直す" "3/5 Switch the CA to the new intermediate CA and re-obtain the administrator certificate")"
+step "$(t "3/5 CA を新しい中間 CA に切り替え、管理者の証明書を $KEY の鍵で取り直す" "3/5 Switch the CA to the new intermediate CA and re-obtain the administrator certificate with a $KEY key")"
 m sh -c "cp $NEW/intermediate.crt /etc/mtls-ca/intermediate.crt && cp $NEW/intermediate.key /etc/mtls-ca/intermediate.key && chmod 600 /etc/mtls-ca/intermediate.key && cp $NEW/root.crt /etc/mtls-ca/root.crt"
 dc restart mtls-manager >/dev/null 2>&1
 for _ in $(seq 30); do
   m curl -fsS --cacert /etc/mtls-ca/root.crt "https://ca.$DOMAIN:8443/acme/directory" >/dev/null 2>&1 && break
   sleep 1
 done
-# 管理画面は、切り替えた時点から新しいルート CA の系統の証明書だけを受け入れるので、管理者の証明書はすぐ取り直す
+# 管理画面は、切り替えた時点から新しいルート CA の系統の証明書だけを受け入れるので、管理者の証明書はすぐ取り直す。
+# 管理者の鍵の種類も新しい方式にする（方式が破られると、公開鍵から秘密鍵を求められ、古い方式の鍵の証明書でなりすませるため）
+m sh -c "sed -i '/^key_type:/d' /etc/mtls-agent-admin/config.yaml && echo 'key_type: \"$KEY\"' >> /etc/mtls-agent-admin/config.yaml"
 ./renew-admin.sh --quiet >/dev/null
 verify
 
@@ -104,6 +106,9 @@ m cp "$NEW/root.crt" /etc/mtls-agent-admin/root.crt
 sleep 3
 verify
 
-printf '\n%s\n' "$(t "ルート CA を入れ替えた（$(elapsed) 秒）。各サーバの方式は次のとおり:" "Rotated the root CA ($(elapsed) seconds). Algorithms on each server:")"
+printf '\n%s\n' "$(t "ルート CA を入れ替えた（$(elapsed) 秒）。方式は次のとおり:" "Rotated the root CA ($(elapsed) seconds). Algorithms in use:")"
+printf '%s\n' "server-a:"
 dc exec -T server-a mtls-agent check -config /etc/mtls-agent/config.yaml | sed -n '/^  /p'
+printf '%s\n' "$(t "管理者:" "administrator:")"
+m mtls-agent check -config /etc/mtls-agent-admin/config.yaml | sed -n '/^  /p'
 printf '%s\n' "$(t "管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。" "To open the admin UI, import the new out/root.crt and out/admin.p12 into your browser again.")"
