@@ -1,0 +1,7 @@
+# gitleaks の誤検知を、コミットと行を指定して除く（指紋: コミット:ファイル:規則:行）。
+# 除くのは、そのコミットのその行だけ。新しい検出はこのファイルでは除かれない。
+#
+# 5b541ac: TLS の鍵交換の方式名（Go の標準ライブラリの定数 "X25519MLKEM768"）を、KeyExchange という
+# 名前の項目に直書きしたテスト。秘密情報ではない。後のコミットで定数から作る形に直した（#23）。
+5b541ac0077bc4f8dccf2b3cdaa10f491ebbdf43:mtls/observe_test.go:generic-api-key:137
+5b541ac0077bc4f8dccf2b3cdaa10f491ebbdf43:mtls/observe_test.go:generic-api-key:141

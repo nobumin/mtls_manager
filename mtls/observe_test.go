@@ -133,12 +133,14 @@ func TestOnConnectionClassicalAndRejected(t *testing.T) {
 func TestLogConnection(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
+	// 方式名は定数から作る（鍵の名前に見える項目へ文字列を直書きすると、gitleaks が秘密情報と誤認する）。
+	kex := tls.X25519MLKEM768.String()
 	mtls.LogConnection(log)(mtls.ConnectionInfo{
-		Server: true, Version: "TLS 1.3", KeyExchange: "X25519MLKEM768", HybridKeyExchange: true,
+		Server: true, Version: "TLS 1.3", KeyExchange: kex, HybridKeyExchange: true,
 		PeerNames: []string{"app1." + testca.Domain}, PeerKeyType: "ecdsa-p256", PeerSignature: "ECDSA-SHA256",
 	})
 	out := buf.String()
-	for _, want := range []string{"category=tls", "tls_version=\"TLS 1.3\"", "key_exchange=X25519MLKEM768", "hybrid_key_exchange=true", "peer_key=ecdsa-p256", "peer_signature=ECDSA-SHA256"} {
+	for _, want := range []string{"category=tls", "tls_version=\"TLS 1.3\"", "key_exchange=" + kex, "hybrid_key_exchange=true", "peer_key=ecdsa-p256", "peer_signature=ECDSA-SHA256"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ログに %s が無い: %s", want, out)
 		}
