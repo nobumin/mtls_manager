@@ -81,13 +81,37 @@ Certificates issued by the old intermediate remain valid until they expire; each
 
 ## Rotating the root CA
 
-Do this if the root key may have leaked or the root is close to expiring. It touches every server.
+Do this when the root CA is close to expiring, when its key may have leaked, or when a cryptographic algorithm is broken ([next section](#when-an-algorithm-is-broken)). It touches every server.
 
-1. Create a new root CA on the offline machine.
-2. Distribute **a file containing both the old and new roots** as `ca_root` to mtls-agent on every server
-   (mtls-agent also writes both roots to `output.ca`, so applications trust both).
-3. Create an intermediate under the new root and switch the CA server to it.
-4. Once every server's certificate has been renewed under the new root (after one day by default), remove the old root from each `ca_root`.
+> **Each server must be made to reload the root CAs.** mtls-agent reads `ca_root`, and Go applications (`mtls` library) read `CAFile`,
+> only when they start. mtls-agent writes `output.ca` for applications only when it renews the certificate.
+> If you only replace the `ca_root` file and then switch the CA, peers that received certificates from the new root are rejected and **communication stops**
+> (confirmed in a playground drill; the steps below keep it running).
+
+1. Create a new root CA on the offline machine (use `-key-type` to change the algorithm).
+2. On every server, put **a file containing both the old and new roots** as `ca_root`, then run the following.
+
+   ```sh
+   sudo systemctl restart mtls-agent   # make the running mtls-agent reload ca_root
+   sudo -u mtls-agent mtls-agent renew -force -config /etc/mtls-agent/config.yaml   # renew now and write both roots to output.ca
+   sudo systemctl restart my-app       # Go applications reload CAFile (nginx is reloaded by the path unit or the post-renewal command)
+   ```
+
+   Renew with the one-shot `mtls-agent renew -force` (a `systemctl reload` right after `systemctl restart` can arrive before mtls-agent accepts SIGHUP, and then it exits without renewing).
+   Check that `output.ca`, which applications read, contains both roots (`grep -c 'BEGIN CERTIFICATE' /etc/mtls-agent/tls/ca.pem` prints 2).
+   "Algorithms:" in `mtls-agent check` reads `ca_root`, so it does not confirm `output.ca`.
+
+   For the administrator, also set `ca_root` of the mtls-agent that obtains the administrator certificate to both roots, and **add** the new root CA to the browser / OS (do not remove the old one).
+   **Do not go to step 3 until every server is done.**
+3. Create an intermediate under the new root and switch the CA server to it (replace `root_cert` / `intermediate_cert` / `intermediate_key` in the configuration and restart).
+   **Re-obtain the administrator certificate right away (`mtls-agent renew -force`) and import it into the browser again.** From the switch on, the admin UI accepts only certificates from the new root's hierarchy.
+   If the algorithm is broken, also change `key_type` of the administrator's mtls-agent to a different algorithm before re-obtaining ([next section](#when-an-algorithm-is-broken)).
+4. On every server, run `sudo systemctl reload mtls-agent` (renew now). If you wait instead, renewal happens within about 16 hours by default (2/3 of the lifetime).
+   Check under "Algorithms:" that the end-entity certificate and the intermediate CA belong to the new hierarchy.
+5. On every server, set `ca_root` to the new root only, and restart mtls-agent, run `renew -force` and restart the applications as in step 2.
+   Check that `output.ca` now contains one root (the `grep -c` above prints 1). Remove the old root CA from the administrator's `ca_root` and from the browser / OS too.
+
+In the playground, you can drill this procedure with `./rotate-root.sh` (about one minute for two servers and the administrator; see the [playground guide](../playground/README.en.md#drilling-a-root-ca-rotation)).
 
 **If you use federation**, partners must also trust the new root CA.
 
@@ -101,6 +125,28 @@ Do this if the root key may have leaked or the root is close to expiring. It tou
   `-domains` must not exceed the scope declared to partners (an announcement cannot widen the scope). The announcement expires after 90 days by default.
 - After step 4, ask each partner to remove the old root (`retire-root`).
 - **Do not use an announcement if the root key may have leaked** (an announcement signed with a leaked key cannot be trusted). Ask each partner to suspend the federation and redo the first federation (comparison and two-person approval) with the new root CA.
+
+## When an algorithm is broken
+
+When a signature algorithm (for example ECDSA) is known to be broken, assume anyone can forge certificates using it.
+Forgery is only possible after the break (unlike recording traffic now to decrypt it later, nothing can be prepared in advance), so **how fast you rotate** decides how long you are exposed.
+
+Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key leak are:
+
+| | Key leak | Algorithm broken |
+| --- | --- | --- |
+| New root CA and intermediate CA | Same algorithm is fine | Use **a different algorithm** (`mtlsctl -key-type`; e.g. RSA if ECDSA is broken). Avoid algorithms based on the same mathematics (ECDSA and Ed25519 are both elliptic-curve based) |
+| Server and administrator keys (`key_type`) | No change needed | Change to a different algorithm (servers before step 4; the administrator when re-obtaining right after step 3). Certificates are public, so if the algorithm is broken badly enough that private keys can be derived from public keys, an attacker can pair a certificate that still has an old-algorithm key with its private key and impersonate its owner. Do not forget the administrators (especially `admin.operators`) |
+| Renewal in step 4 | Waiting is fine | **Do not wait**; renew every server now (`systemctl reload mtls-agent`) |
+| Federation announcement | Cannot be used | Cannot be used (signatures by the old root can be forged too). Ask each partner to suspend and redo the first federation (comparison and two-person approval) with the new root CA |
+| Revocation | Useful to assess damage | Cannot be relied on (forged certificates are not in the CA's records; the `mtls` library and mtls-agent do not check CRLs) |
+
+- Until step 5 (removing the old root), certificates forged under the old hierarchy are still accepted. Run steps 2 to 5 back to back.
+- From step 3 on, the admin UI requires an administrator certificate from the new hierarchy. Re-obtain it right after step 3 so you can check for forged certificates and the audit log (`category=audit`).
+- The time it takes depends on the number of servers and whether distributing `ca_root` and restarting are automated (about one minute by hand for the playground's two servers and the administrator).
+  With many servers, distribute `ca_root` with configuration management (Ansible etc.) so the restarts and renewals above can run on all servers at once.
+- Algorithm replacement is a rare event, so we recommend drilling the procedure with the playground's `./rotate-root.sh`.
+
 
 ## Federating with another organization
 
