@@ -89,19 +89,26 @@ Do this when the root CA is close to expiring, when its key may have leaked, or 
 > (confirmed in a playground drill; the steps below keep it running).
 
 1. Create a new root CA on the offline machine (use `-key-type` to change the algorithm).
-2. On every server, put **a file containing both the old and new roots** as `ca_root`, then run the following. Re-obtain the administrator certificate the same way.
+2. On every server, put **a file containing both the old and new roots** as `ca_root`, then run the following.
 
    ```sh
-   sudo systemctl restart mtls-agent   # reload ca_root
-   sudo systemctl reload mtls-agent    # renew now and write both roots to output.ca
+   sudo systemctl restart mtls-agent   # make the running mtls-agent reload ca_root
+   sudo -u mtls-agent mtls-agent renew -force -config /etc/mtls-agent/config.yaml   # renew now and write both roots to output.ca
    sudo systemctl restart my-app       # Go applications reload CAFile (nginx is reloaded by the path unit or the post-renewal command)
    ```
 
-   Check that `sudo mtls-agent check -config ...` lists two root CAs under "Algorithms:". **Do not go to step 3 until every server is done.**
+   Renew with the one-shot `mtls-agent renew -force` (a `systemctl reload` right after `systemctl restart` can arrive before mtls-agent accepts SIGHUP, and then it exits without renewing).
+   Check that `output.ca`, which applications read, contains both roots (`grep -c 'BEGIN CERTIFICATE' /etc/mtls-agent/tls/ca.pem` prints 2).
+   "Algorithms:" in `mtls-agent check` reads `ca_root`, so it does not confirm `output.ca`.
+
+   For the administrator, also set `ca_root` of the mtls-agent that obtains the administrator certificate to both roots, and **add** the new root CA to the browser / OS (do not remove the old one).
+   **Do not go to step 3 until every server is done.**
 3. Create an intermediate under the new root and switch the CA server to it (replace `root_cert` / `intermediate_cert` / `intermediate_key` in the configuration and restart).
+   **Re-obtain the administrator certificate right away (`mtls-agent renew -force`) and import it into the browser again.** From the switch on, the admin UI accepts only certificates from the new root's hierarchy.
 4. On every server, run `sudo systemctl reload mtls-agent` (renew now). If you wait instead, renewal happens within about 16 hours by default (2/3 of the lifetime).
    Check under "Algorithms:" that the end-entity certificate and the intermediate CA belong to the new hierarchy.
-5. On every server, set `ca_root` to the new root only, and restart mtls-agent, renew and restart the applications as in step 2. Re-obtain the administrator certificate too.
+5. On every server, set `ca_root` to the new root only, and restart mtls-agent, run `renew -force` and restart the applications as in step 2.
+   Check that `output.ca` now contains one root (the `grep -c` above prints 1). Remove the old root CA from the administrator's `ca_root` and from the browser / OS too.
 
 In the playground, you can drill this procedure with `./rotate-root.sh` (about one minute for two servers and the administrator; see the [playground guide](../playground/README.en.md#drilling-a-root-ca-rotation)).
 
@@ -134,6 +141,7 @@ Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key
 | Revocation | Useful to assess damage | Cannot be relied on (forged certificates are not in the CA's records; the `mtls` library and mtls-agent do not check CRLs) |
 
 - Until step 5 (removing the old root), certificates forged under the old hierarchy are still accepted. Run steps 2 to 5 back to back.
+- From step 3 on, the admin UI requires an administrator certificate from the new hierarchy. Re-obtain it right after step 3 so you can check for forged certificates and the audit log (`category=audit`).
 - The time it takes depends on the number of servers and whether distributing `ca_root` and restarting are automated (about one minute by hand for the playground's two servers and the administrator).
   With many servers, distribute `ca_root` with configuration management (Ansible etc.) so the restarts and renewals above can run on all servers at once.
 - Algorithm replacement is a rare event, so we recommend drilling the procedure with the playground's `./rotate-root.sh`.

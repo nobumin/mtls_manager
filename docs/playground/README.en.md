@@ -287,7 +287,7 @@ After each stage, `./check.sh` runs to confirm that communication never stops.
 | --- | --- | --- |
 | 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
 | 2/5 | Add the new root CA alongside the old one on every server and for the administrator (renew to write both into `ca.pem`, then restart the applications) | 11 seconds |
-| 3/5 | Switch the CA to the new intermediate CA | 13 seconds |
+| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away (the admin UI accepts only certificates from the new hierarchy) | 15 seconds |
 | 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now | 50 seconds |
 | 5/5 | Remove the old root CA | 60 seconds |
 

@@ -3,7 +3,7 @@
 # 通信を止めずに入れ替えられることを、各段階の後の check.sh で確かめ、かかった時間を表示する。
 #   1. オフラインの端末（ここでは mtls-manager のコンテナ）で、新しいルート CA と中間 CA を別の方式で作る
 #   2. 各サーバと管理者に新旧のルート CA を入れる（ca_root を変え、更新して ca.pem に新旧を書き出し、アプリを再起動する）
-#   3. CA を新しい中間 CA に切り替える
+#   3. CA を新しい中間 CA に切り替え、管理者の証明書をすぐ取り直す（管理画面は新しい系統の証明書だけを受け入れる）
 #   4. 各サーバの鍵の種類（key_type）も別の方式にして、すぐ更新する
 #   5. 古いルート CA を外す
 # 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096。中間 CA と各サーバの鍵は、RSA なら rsa-3072、それ以外は ecdsa-p256）
@@ -73,13 +73,15 @@ m cp "$NEW/both.crt" /etc/mtls-agent-admin/root.crt
 sleep 3
 verify
 
-step "$(t "3/5 CA を新しい中間 CA に切り替える" "3/5 Switch the CA to the new intermediate CA")"
+step "$(t "3/5 CA を新しい中間 CA に切り替え、管理者の証明書を取り直す" "3/5 Switch the CA to the new intermediate CA and re-obtain the administrator certificate")"
 m sh -c "cp $NEW/intermediate.crt /etc/mtls-ca/intermediate.crt && cp $NEW/intermediate.key /etc/mtls-ca/intermediate.key && chmod 600 /etc/mtls-ca/intermediate.key && cp $NEW/root.crt /etc/mtls-ca/root.crt"
 dc restart mtls-manager >/dev/null 2>&1
 for _ in $(seq 30); do
   m curl -fsS --cacert /etc/mtls-ca/root.crt "https://ca.$DOMAIN:8443/acme/directory" >/dev/null 2>&1 && break
   sleep 1
 done
+# 管理画面は、切り替えた時点から新しいルート CA の系統の証明書だけを受け入れるので、管理者の証明書はすぐ取り直す
+./renew-admin.sh --quiet >/dev/null
 verify
 
 step "$(t "4/5 各サーバの鍵の種類を $KEY にして、すぐ更新する" "4/5 Change the key type of every server to $KEY and renew now")"
@@ -87,7 +89,6 @@ for s in server-a server-b; do
   dc exec -T "$s" sh -c "sed -i '/^key_type:/d' /etc/mtls-agent/config.yaml && echo 'key_type: \"$KEY\"' >> /etc/mtls-agent/config.yaml"
   renew "$s"
 done
-./renew-admin.sh --quiet >/dev/null
 # Go のアプリは証明書のファイルを 30 秒ごとに読み直す（読み直すまでは、古い系統の証明書でも新旧の両方を信頼する相手に通じる）
 sleep 31
 verify

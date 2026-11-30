@@ -89,19 +89,26 @@ EAB 鍵に許可された名前の範囲内なら、mtls-agent の設定の `nam
 > （playground の練習で確認。下の手順なら止まりません）。
 
 1. オフラインの端末で新しいルート CA を作る（方式を変えるときは `-key-type`）。
-2. 全サーバで、**新旧のルート CA を 1 つのファイルに並べたもの**を `ca_root` に置き、次を行う。管理者の証明書も同じように取り直す。
+2. 全サーバで、**新旧のルート CA を 1 つのファイルに並べたもの**を `ca_root` に置き、次を行う。
 
    ```sh
-   sudo systemctl restart mtls-agent   # ca_root を読み直す
-   sudo systemctl reload mtls-agent    # すぐ更新し、output.ca に新旧の両方を書き出す
+   sudo systemctl restart mtls-agent   # 常駐の mtls-agent に ca_root を読み直させる
+   sudo -u mtls-agent mtls-agent renew -force -config /etc/mtls-agent/config.yaml   # すぐ更新し、output.ca に新旧の両方を書き出す
    sudo systemctl restart my-app       # Go のアプリは CAFile を読み直す（nginx は path ユニットか更新後のコマンドで reload される）
    ```
 
-   `sudo mtls-agent check -config ...` の「暗号の方式:」に、ルート CA が 2 行出ることを確かめる。**全サーバで終わるまで、手順 3 に進まない。**
+   更新は、単発の `mtls-agent renew -force` で行う（`systemctl restart` の直後の `systemctl reload` は、mtls-agent が SIGHUP を受け付ける前に届くと、更新せずに終了することがある）。
+   確かめるのは、アプリが読む `output.ca` に新旧の 2 枚があること（`grep -c 'BEGIN CERTIFICATE' /etc/mtls-agent/tls/ca.pem` が 2）。
+   `mtls-agent check` の「暗号の方式:」は `ca_root` を読んで表示するので、`output.ca` の確認にはならない。
+
+   管理者も、管理者の証明書を取る mtls-agent の `ca_root` を新旧にし、ブラウザ・OS に**新しいルート CA を追加で**読み込んでおく（古いものは消さない）。
+   **全サーバで終わるまで、手順 3 に進まない。**
 3. 新しいルート CA で中間 CA を作り、CA サーバを切り替える（設定の `root_cert` / `intermediate_cert` / `intermediate_key` を差し替えて再起動）。
+   **すぐに管理者の証明書を取り直し（`mtls-agent renew -force`）、ブラウザに読み込み直す。** 管理画面は、切り替えた時点から新しいルート CA の系統の証明書だけを受け入れる。
 4. 全サーバで `sudo systemctl reload mtls-agent`（すぐ更新）。待つ場合は、既定で最長約 16 時間（有効期間の 2/3）で更新される。
    「暗号の方式:」で、末端の証明書と中間 CA が新しい系統になったことを確かめる。
-5. 全サーバで `ca_root` を新しいルート CA だけにし、手順 2 と同じく mtls-agent の再起動・更新・アプリの再起動を行う。管理者の証明書も取り直す。
+5. 全サーバで `ca_root` を新しいルート CA だけにし、手順 2 と同じく mtls-agent の再起動・`renew -force`・アプリの再起動を行う。
+   `output.ca` が 1 枚になったこと（上の `grep -c` が 1）を確かめる。管理者の `ca_root` とブラウザ・OS からも古いルート CA を外す。
 
 playground では、この手順を `./rotate-root.sh` で練習できます（2 台と管理者で約 1 分。[playground の手順書](../playground/README.md#ルート-ca-の入れ替えを練習する)）。
 
@@ -134,6 +141,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 | 失効 | 被害の確認に使える | 頼れない（偽造された証明書は CA の記録に無い。`mtls` ライブラリと mtls-agent は CRL を確かめない） |
 
 - 手順 5（古いルート CA を外す）までは、古いルートの系統で偽造された証明書も受け入れてしまいます。手順 2〜5 を続けて行ってください。
+- 管理画面は、手順 3 の直後から新しい系統の管理者の証明書でないと入れません。偽造の有無や監査ログ（`category=audit`）を確かめるために、手順 3 の直後に管理者の証明書を取り直してください。
 - かかる時間は、サーバの台数と、`ca_root` の配布・再起動を自動にしているかで決まります（playground の 2 台と管理者では、手作業で約 1 分）。
   台数が多い場合は、構成管理の仕組み（Ansible など）で `ca_root` を配り、上の再起動・更新を一斉に行えるようにしておいてください。
 - 方式の入れ替えは年単位のまれな作業なので、playground の `./rotate-root.sh` で手順を練習しておくことをおすすめします。
