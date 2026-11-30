@@ -12,11 +12,20 @@
 
 <h2>{{t "CA の証明書" "CA certificates"}}</h2>
 <table>
-  <thead><tr><th>{{t "種類" "Type"}}</th><th>{{t "名前" "Name"}}</th><th>{{t "有効期限" "Expires"}}</th><th>{{t "残り" "Remaining"}}</th><th>{{t "名前制約" "Name constraints"}}</th></tr></thead>
+  <thead><tr><th>{{t "種類" "Type"}}</th><th>{{t "名前" "Name"}}</th><th>{{t "鍵の種類" "Key type"}}</th><th>{{t "署名方式" "Signature"}}</th><th>{{t "有効期限" "Expires"}}</th><th>{{t "残り" "Remaining"}}</th><th>{{t "名前制約" "Name constraints"}}</th></tr></thead>
   <tbody>
   {{range .CA}}
-    <tr class="{{if .Warn}}row-warn{{end}}"><td>{{.Label}}</td><td>{{.Subject}}</td><td>{{fmtTime .NotAfter}}</td><td>{{.Remaining}}</td><td>{{if .Permitted}}{{join .Permitted ", "}}{{else}}—{{end}}</td></tr>
+    <tr class="{{if .Warn}}row-warn{{end}}"><td>{{.Label}}</td><td>{{.Subject}}</td><td>{{.KeyType}}</td><td>{{.Signature}}</td><td>{{fmtTime .NotAfter}}</td><td>{{.Remaining}}</td><td>{{if .Permitted}}{{join .Permitted ", "}}{{else}}—{{end}}</td></tr>
   {{end}}
+  </tbody>
+</table>
+
+<h2>{{t "有効な証明書の鍵の種類" "Key types of valid certificates"}}</h2>
+<p class="muted">{{t "名前の組ごとに最新の 1 枚を数える。鍵の種類は mtls-agent の key_type で変えられ、次の更新で入れ替わる。" "Counts the latest certificate for each set of names. Change the key type with mtls-agent key_type; it switches at the next renewal."}}</p>
+<table>
+  <thead><tr><th>{{t "鍵の種類" "Key type"}}</th><th>{{t "枚数" "Count"}}</th></tr></thead>
+  <tbody>
+  {{range .KeyTypes}}<tr><td>{{.KeyType}}</td><td>{{.Count}}</td></tr>{{else}}<tr><td colspan="2">—</td></tr>{{end}}
   </tbody>
 </table>
 

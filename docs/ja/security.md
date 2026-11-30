@@ -70,6 +70,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | ルート CA の入れ替え | 新旧のルートを並べて信頼させ、切り替えてから古いほうを外す。通信は止まらない（[運用ガイド](operations.md#ルート-ca-を入れ替える)） |
 | 連携先のルート CA の入れ替え（連携版） | 古いルートの鍵で署名した予告で、連携を切らずに行える |
 | 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる |
+| 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（ハイブリッドか）・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
 
 ### 方針
 
@@ -81,7 +82,6 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 
 | 項目 | 予定 |
 | --- | --- |
-| どの相手がどの方式でつないでいるかの一覧。nginx・curl（OpenSSL）がハイブリッド鍵交換を使うかの確認 | [#16](https://github.com/nobumin/mtls_manager/issues/16) |
 | 受け付ける方式を設定で狭める（例: RSA を止める）、ハイブリッド鍵交換を必須にする | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
 | 方式が破られたときの手順（鍵の漏えいとは違い、連携版の予告は使えない）と、ルート CA の入れ替えの練習 | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | 耐量子の署名（ML-DSA）。証明書と TLS は Go 1.27 が対応済み。JWS（go-jose）・lego・nginx / OpenSSL の対応を確かめながら進める | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
