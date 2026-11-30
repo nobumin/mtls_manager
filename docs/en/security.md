@@ -56,6 +56,37 @@ What mtls_manager protects against, and what it does not. Please read this befor
 | Software that cannot check partner scopes (federation) | nginx etc. cannot check per-partner scopes. Use a separate port for partner connections, trust only that partner's root there, and limit the allowlist to exact names ([operations guide](operations.md#federating-with-another-organization)) |
 | Delayed suspension (federation) | If traffic between the CA and the servers is blocked, a suspension does not arrive and the partner may stay trusted until the trust bundle expires (2 days by default) in the worst case. In urgent cases, also remove the partner from application `AllowedPeers` |
 
+## Crypto agility (preparing to replace algorithms)
+
+Cryptographic algorithms eventually weaken or get broken (including by quantum computers). One of the design pillars of mtls_manager is **crypto agility: replacing algorithms quickly, without stopping communication**.
+
+### What you can do today
+
+| Mechanism | How it helps replace algorithms |
+| --- | --- |
+| End-entity certificates last 24 hours by default | Change mtls-agent's `key_type`, and every server switches key types at its next renewal (within a day by default) |
+| Key types are defined in one place | `internal/pki/keys.go`. Root CA, intermediate CA (`mtlsctl -key-type`) and end entity (`key_type`) choose from the same 6 types (ECDSA P-256 / P-384, RSA 2048 / 3072 / 4096, Ed25519) |
+| Rotating the intermediate CA | With the same root CA, switch without touching any server ([operations guide](operations.md#rotating-the-intermediate-ca-before-it-expires)) |
+| Rotating the root CA | Trust the old and new roots side by side, switch, then remove the old one. Communication does not stop ([operations guide](operations.md#rotating-the-root-ca)) |
+| Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
+| Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange |
+
+### Principles
+
+- **No home-grown cryptography**: new algorithms (such as post-quantum signatures) are adopted as Go's standard library and well-established libraries support them.
+- **Be careful about widening**: changes that accept more algorithms can lower security, so the PR must explain why.
+- **People decide the switch**: turning off an algorithm is never automatic (turning off the wrong one disconnects every server).
+
+### Not yet possible (planned)
+
+| Item | Plan |
+| --- | --- |
+| A list of which peers connect with which algorithms. Checking whether nginx and curl (OpenSSL) use hybrid key exchange | [#16](https://github.com/nobumin/mtls_manager/issues/16) |
+| Narrowing accepted algorithms by configuration (e.g. stop RSA), requiring hybrid key exchange | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
+| A procedure for when an algorithm is broken (unlike a key leak, federation announcements cannot be used) and root CA rotation drills | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
+| Post-quantum signatures (ML-DSA). Go 1.27 already supports them for certificates and TLS; proceed while checking support in JWS (go-jose), lego and nginx / OpenSSL | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
+| HSM / KMS for the intermediate CA key, revocation checks in the library | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
+
 ## Implementation choices
 
 - **Keep the custom code small**: signing uses Go's standard `crypto/x509`, JWS parsing and verification use `go-jose`,
