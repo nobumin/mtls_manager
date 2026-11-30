@@ -324,7 +324,7 @@ sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
 | AG-01 | `sudo systemctl enable --now mtls-agent@web1 mtls-agent@app1` を実行し、数秒後に `journalctl -u mtls-agent@web1 -n 10 --no-pager`（app1 も同様） | 「アカウント鍵を作成した」→「CA にアカウントを登録した」→「証明書を更新した」→「更新後のコマンドを実行した」の順に出る | |
 | AG-02 | `sudo ls -l $W` | `ca.pem`・`cert.pem`・`chain.pem`・`fullchain.pem`・`key.pem`・`renewed` がある。`key.pem` だけ `-rw-------`（0600）で、所有者は `mtls-agent` | |
 | AG-03 | `mtlsctl inspect $W/cert.pem` | `Subject: CN=web1.internal.example.com`、`Issuer: CN=Test mTLS CA`、`DNS 名: [web1.internal.example.com]`、`用途: serverAuth, clientAuth`、有効期間が 15 分ほど | |
-| AG-04 | `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml; echo $?` | `状態: 正常`、`更新予定` が発行のおよそ 10 分後、終了コード 0 | |
+| AG-04 | `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml; echo $?` | `状態: 正常`、`更新予定` が発行のおよそ 10 分後、`暗号の方式:` に末端の証明書・中間 CA・ルート CA の 3 行（鍵の種類・署名方式・有効期限）、終了コード 0 | |
 | AG-05 | `sudo systemctl restart mtls-agent@web1` の後、`journalctl -u mtls-agent@web1 -n 3 --no-pager` | 「mtls-agent を起動した」だけで、証明書を取り直さない（有効な証明書があるため） | |
 | AG-06 | `sudo systemctl reload mtls-agent@web1`（すぐの更新）の後、`journalctl -u mtls-agent@web1 -n 3 --no-pager` と `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml` | 「証明書を取得する reason=手動での更新要求」→「証明書を更新した」。`check` のシリアルが AG-04 から変わる | |
 | AG-07 | AG-06 の 10 分後まで待ち（`check` の `更新予定` の時刻）、`journalctl -u mtls-agent@web1 -n 3 --no-pager` | 「証明書を取得する reason=更新時期を過ぎた」→「証明書を更新した」→「更新後のコマンドを実行した」。手を触れずに更新される | |

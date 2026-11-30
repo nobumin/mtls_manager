@@ -155,6 +155,14 @@ docker compose exec server-b curl --cacert /etc/mtls-agent/tls/ca.pem --cert /et
 
 証明書（`--cert` / `--key`）を外すと、どちらも拒否されることを確かめられます。
 
+server-a（Go のアプリ）は、相手を受け入れた接続ごとに、使った暗号の方式をログに出します（`mtls.LogConnection`）。
+server-b の curl は Debian 12 の OpenSSL 3.0 を使うので、鍵交換は従来の方式（`key_exchange=X25519 hybrid_key_exchange=false`）と出ます。
+Go どうしの接続なら、耐量子のハイブリッド方式（`X25519MLKEM768`）になります（[運用ガイド](../ja/operations.md#使っている暗号の方式を確かめる)）。
+
+```bash
+docker compose logs server-a | grep category=tls
+```
+
 ## 4. 管理画面を開く
 
 管理画面のログインは、パスワードではなく**この CA が発行したクライアント証明書（mTLS）**で行います。

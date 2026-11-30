@@ -235,6 +235,7 @@ client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
 Renewed certificates are picked up without a restart. Working examples live in `examples/go/`.
+To log the TLS version, key exchange (post-quantum hybrid or not) and peer key type of every connection, add `OnConnection: mtls.LogConnection(nil)` ([operations guide](operations.md#checking-the-algorithms-in-use)).
 
 ### nginx
 

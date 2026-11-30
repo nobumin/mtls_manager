@@ -44,6 +44,7 @@ import (
 
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/names"
+	"github.com/nobumin/mtls_manager/internal/pki"
 )
 
 // Config は mTLS の設定。
@@ -80,6 +81,76 @@ type Config struct {
 	ReloadInterval time.Duration
 	// Logger は証明書の再読み込みの成否を記録する。nil なら slog.Default()。
 	Logger *slog.Logger
+
+	// OnConnection は、相手の検証に成功した接続ごとに呼ばれる（任意）。TLS の版・鍵交換の方式・相手の鍵の種類を受け取り、
+	// ログや計数に使う（どの相手がまだ耐量子でない鍵交換でつないでいるかを調べるため）。記録するだけなら LogConnection を渡す。
+	// 握手の途中で呼ばれるので、時間のかかる処理をしない。
+	OnConnection func(ConnectionInfo)
+}
+
+// ConnectionInfo は接続に使った暗号の方式（Config.OnConnection に渡す）。
+type ConnectionInfo struct {
+	// Server は、この接続でこちらがサーバ側なら true。
+	Server bool
+	// Version は TLS の版（例: "TLS 1.3"）。
+	Version string
+	// KeyExchange は鍵交換の方式（例: "X25519MLKEM768"、"X25519"）。分からなければ空。
+	KeyExchange string
+	// HybridKeyExchange は、鍵交換が耐量子のハイブリッド方式なら true（通信を保存しておき後で解読する攻撃に備えられている）。
+	HybridKeyExchange bool
+	// PeerNames は相手の証明書の DNS 名。
+	PeerNames []string
+	// PeerKeyType は相手の証明書の鍵の種類（例: "ecdsa-p256"。mtls-agent の key_type と同じ表記）。
+	PeerKeyType string
+	// PeerSignature は相手の証明書の署名方式（例: "ECDSA-SHA256"。発行した中間 CA の鍵で決まる）。
+	PeerSignature string
+}
+
+// connectionInfo は検証に成功した接続の情報を作る。
+func connectionInfo(cs tls.ConnectionState, server bool) ConnectionInfo {
+	info := ConnectionInfo{Server: server, Version: tls.VersionName(cs.Version)}
+	if cs.CurveID != 0 {
+		info.KeyExchange = cs.CurveID.String()
+		info.HybridKeyExchange = pki.IsHybridKeyExchange(cs.CurveID)
+	}
+	if len(cs.PeerCertificates) > 0 {
+		leaf := cs.PeerCertificates[0]
+		info.PeerNames = slices.Clone(leaf.DNSNames)
+		info.PeerKeyType = pki.KeyTypeOf(leaf.PublicKey)
+		info.PeerSignature = leaf.SignatureAlgorithm.String()
+	}
+	return info
+}
+
+// LogConnection は、接続ごとに暗号の方式を記録する関数を返す（Config.OnConnection に渡す）。log が nil なら slog.Default()。
+// 属性 category=tls で絞り込める（文言は MTLS_LANG で変わるので、監視は属性で行う）。
+func LogConnection(log *slog.Logger) func(ConnectionInfo) {
+	if log == nil {
+		log = slog.Default()
+	}
+	return func(c ConnectionInfo) {
+		log.Info(i18n.T("mtls: 接続した", "mtls: connected"), "category", "tls", "server", c.Server, "peer", c.PeerNames,
+			"tls_version", c.Version, "key_exchange", c.KeyExchange, "hybrid_key_exchange", c.HybridKeyExchange,
+			"peer_key", c.PeerKeyType, "peer_signature", c.PeerSignature)
+	}
+}
+
+// observe は、検証（verify。nil なら追加の検証なし）に成功した接続を OnConnection に知らせる VerifyConnection を作る。
+// OnConnection が無ければ verify をそのまま返す。
+func (c *Config) observe(verify func(tls.ConnectionState) error, server bool) func(tls.ConnectionState) error {
+	if c.OnConnection == nil {
+		return verify
+	}
+	on := c.OnConnection
+	return func(cs tls.ConnectionState) error {
+		if verify != nil {
+			if err := verify(cs); err != nil {
+				return err
+			}
+		}
+		on(connectionInfo(cs, server))
+		return nil
+	}
 }
 
 func (c *Config) defaults() error {
@@ -136,7 +207,7 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 			MinVersion:       c.MinVersion,
 			ClientAuth:       tls.RequireAnyClientCert,
 			GetCertificate:   src.GetCertificate,
-			VerifyConnection: ts.verifyConnection(true, c.AllowedPeers),
+			VerifyConnection: c.observe(ts.verifyConnection(true, c.AllowedPeers), true),
 		}, nil
 	}
 	cfg := &tls.Config{
@@ -145,9 +216,11 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 		ClientCAs:      pool,
 		GetCertificate: src.GetCertificate,
 	}
+	var verify func(tls.ConnectionState) error
 	if len(c.AllowedPeers) > 0 {
-		cfg.VerifyConnection = VerifyPeer(c.AllowedPeers)
+		verify = VerifyPeer(c.AllowedPeers)
 	}
+	cfg.VerifyConnection = c.observe(verify, true)
 	return cfg, nil
 }
 
@@ -175,7 +248,7 @@ func NewClientTLSConfig(c Config) (*tls.Config, error) {
 			MinVersion:           c.MinVersion,
 			InsecureSkipVerify:   true,
 			GetClientCertificate: src.GetClientCertificate,
-			VerifyConnection:     ts.verifyConnection(false, c.AllowedPeers),
+			VerifyConnection:     c.observe(ts.verifyConnection(false, c.AllowedPeers), false),
 		}, nil
 	}
 	cfg := &tls.Config{
@@ -183,9 +256,11 @@ func NewClientTLSConfig(c Config) (*tls.Config, error) {
 		RootCAs:              pool,
 		GetClientCertificate: src.GetClientCertificate,
 	}
+	var verify func(tls.ConnectionState) error
 	if len(c.AllowedPeers) > 0 {
-		cfg.VerifyConnection = VerifyPeer(c.AllowedPeers)
+		verify = VerifyPeer(c.AllowedPeers)
 	}
+	cfg.VerifyConnection = c.observe(verify, false)
 	return cfg, nil
 }
 

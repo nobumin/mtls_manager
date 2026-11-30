@@ -26,6 +26,8 @@ func main() {
 	cfg, err := mtls.NewServerTLSConfig(mtls.Config{
 		CertFile: *cert, KeyFile: *key, CAFile: *ca,
 		AllowedPeers: strings.Split(*allow, ","),
+		// 接続ごとに TLS の版・鍵交換の方式・相手の鍵の種類を記録する（耐量子のハイブリッド鍵交換を使っているかの確認）。
+		OnConnection: mtls.LogConnection(nil),
 	})
 	if err != nil {
 		log.Fatal(err)

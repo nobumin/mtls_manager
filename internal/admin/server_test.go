@@ -241,6 +241,12 @@ func TestAdminPagesForAllowedAdmin(t *testing.T) {
 			t.Errorf("%s: Referrer-Policy = %q（same-origin のはず）", path, rp)
 		}
 	}
+	// 概要に、CA の鍵の種類・署名方式と、有効な証明書の鍵の種類の内訳が出る（クリプト・アジリティの棚卸し）。
+	if _, body := get(t, c, base+"/"); !strings.Contains(body, "有効な証明書の鍵の種類") ||
+		!strings.Contains(body, "<td>"+pki.KeyTypeOf(e.issuer.Cert.PublicKey)+"</td>") ||
+		!strings.Contains(body, "<td>"+e.issuer.Cert.SignatureAlgorithm.String()+"</td>") {
+		t.Error("概要に方式の一覧が出ていない")
+	}
 	// EAB の HMAC 鍵（秘密情報）は表示しない。
 	if _, body := get(t, c, base+"/eab"); strings.Contains(body, e.eabHMAC) {
 		t.Fatal("EAB の HMAC 鍵が画面に出ている")

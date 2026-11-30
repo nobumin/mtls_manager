@@ -238,6 +238,51 @@ If a partner rotates its root CA because of key compromise, announcements cannot
 `mtls-agent check` returns exit code 1 when the trust bundle has expired, has less than 1 day left, or the post-update command keeps failing.
 When a federation expiry (1 year by default) is less than 30 days away, mtls-ca logs a warning; redo the comparison and approval before then.
 
+## Checking the algorithms in use
+
+Before replacing an algorithm, check which certificates and connections use which algorithms ([crypto agility](security.md#crypto-agility-preparing-to-replace-algorithms)).
+
+### Key types and signature algorithms of certificates
+
+- **On each server**: `mtls-agent check` shows the key type, signature algorithm and expiry of the end-entity certificate, the intermediate CA that issued it, and the trusted root CAs.
+  When the configured `key_type` differs from the current certificate's key, it says so (the key switches at the next renewal).
+
+  ```text
+  Algorithms:
+    end-entity certificate: key ecdsa-p256, signature ECDSA-SHA256, expires 2026-12-01T09:00:00+09:00 (web1.internal.example.com)
+    intermediate CA: key ecdsa-p256, signature ECDSA-SHA384, expires 2028-11-30T09:00:00+09:00 (Example mTLS CA 2026)
+    root CA: key ecdsa-p384, signature ECDSA-SHA384, expires 2036-11-28T09:00:00+09:00 (Example Internal Root CA)
+  ```
+
+- **On the CA**: the admin UI overview shows the key type and signature algorithm of the root and intermediate CAs, and the number of valid certificates per key type.
+
+### Key exchange per connection (post-quantum hybrid or not)
+
+Whether a connection is protected against attackers who record traffic now to decrypt it later depends on its key exchange.
+Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default with Go 1.27. Peers without support fall back to classical key exchange (`X25519` etc.).
+
+- **Go applications**: pass `mtls.LogConnection(nil)` as `OnConnection` in `mtls.Config` to log every connection whose peer passed verification.
+  Filter on the attribute `category=tls`; the `peer` of lines with `hybrid_key_exchange=false` still connects with classical key exchange.
+
+  ```go
+  cfg, err := mtls.NewServerTLSConfig(mtls.Config{
+  	// …
+  	OnConnection: mtls.LogConnection(nil),
+  })
+  ```
+
+  ```text
+  INFO mtls: connected category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
+  ```
+
+  To count instead of log, pass your own function to `OnConnection` (it receives `mtls.ConnectionInfo`). It is called during the handshake, so do not do slow work in it.
+
+- **Software using OpenSSL, such as nginx and curl**: whether it uses hybrid key exchange depends on the OpenSSL version.
+  OpenSSL 3.5 and later prefer `X25519MLKEM768` by default. 3.4 and earlier do not support it and use classical key exchange (Debian 12 ships OpenSSL 3.0, as do the playground's nginx and curl).
+  - Check the version with `openssl version` (for curl, `curl --version`).
+  - nginx follows OpenSSL's defaults unless `ssl_ecdh_curve` is set (the default is `auto`). To record the actual key exchange per connection, add `$ssl_curve` (nginx 1.21.5 and later) to `log_format`.
+  - When a Go application is the receiving side, the `LogConnection` log above shows the peer's (curl's or nginx's) key exchange.
+
 ## Backup
 
 | Item | Location | Notes |
