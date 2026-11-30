@@ -194,7 +194,7 @@ sudo mtls-agent check -config /etc/mtls-agent/config.yaml
 After the first registration `eab.hmac` is no longer needed; you may delete it and remove `eab.hmac_file` from the configuration.
 
 From then on, mtls-agent renews automatically after two thirds of the lifetime (about 16 hours for a 24-hour certificate).
-To renew immediately, run `sudo systemctl reload mtls-agent` (SIGHUP).
+To renew immediately, run `sudo systemctl reload mtls-agent` (SIGHUP). It also reloads the configuration file (`ca_root`, `key_type` etc.), so changing the configuration needs no restart either.
 
 ## 6. Integrate with applications
 
@@ -234,7 +234,7 @@ cfg, err := mtls.NewClientTLSConfig(mtls.Config{
 client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
-Renewed certificates are picked up without a restart. Working examples live in `examples/go/`.
+Renewed certificates and root CAs (`CAFile`) are picked up without a restart (checked every `ReloadInterval`, 30 seconds by default). Working examples live in `examples/go/`.
 To log the TLS version, key exchange (post-quantum hybrid or not) and peer key type of every connection, pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server` ([operations guide](operations.md#checking-the-algorithms-in-use)).
 
 ### nginx

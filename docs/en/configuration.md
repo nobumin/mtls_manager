@@ -132,7 +132,7 @@ On failure, the agent retries starting at 30 seconds and doubling up to 15 minut
 ### Subcommands
 
 ```sh
-mtls-agent run   -config FILE           # run continuously (SIGHUP renews immediately)
+mtls-agent run   -config FILE           # run continuously (SIGHUP reloads the configuration and renews immediately)
 mtls-agent renew -config FILE [-force]  # check once, renew if needed, then exit
 mtls-agent check -config FILE           # show the certificate and federation status (exit code 1 on problems)
 ```

@@ -68,11 +68,11 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | End-entity certificates last 24 hours by default | Change mtls-agent's `key_type`, and every server switches key types at its next renewal (within a day by default) |
 | Key types are defined in one place | `internal/pki/keys.go`. Root CA, intermediate CA (`mtlsctl -key-type`) and end entity (`key_type`) choose from the same 6 types (ECDSA P-256 / P-384, RSA 2048 / 3072 / 4096, Ed25519) |
 | Rotating the intermediate CA | With the same root CA, switch without touching any server ([operations guide](operations.md#rotating-the-intermediate-ca-before-it-expires)) |
-| Rotating the root CA | Trust the old and new roots side by side, switch, then remove the old one. Communication does not stop ([operations guide](operations.md#rotating-the-root-ca)) |
+| Rotating the root CA | Trust the old and new roots side by side, switch, then remove the old one. Communication does not stop. On each server you only replace `ca_root` and run `systemctl reload mtls-agent`; neither mtls-agent nor the applications (`mtls` library) need a restart ([operations guide](operations.md#rotating-the-root-ca)) |
 | Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
 | Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange |
 | Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
-| Rotating when an algorithm is broken | A procedure to move to a root CA with a different algorithm without stopping communication ([operations guide](operations.md#when-an-algorithm-is-broken)). It can be drilled with the playground's `rotate-root.sh` (about one minute for two servers and the administrator) |
+| Rotating when an algorithm is broken | A procedure to move to a root CA with a different algorithm without stopping communication ([operations guide](operations.md#when-an-algorithm-is-broken)). It can be drilled with the playground's `rotate-root.sh` (about two minutes for two servers and the administrator) |
 
 ### Principles
 
@@ -85,7 +85,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Item | Plan |
 | --- | --- |
 | Narrowing accepted algorithms by configuration (e.g. stop RSA), requiring hybrid key exchange | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
-| Less manual work for root CA rotation (mtls-agent and the `mtls` library reloading root CAs without a restart, distributing `ca_root` signed), reviewing the default lifetimes | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
+| Distributing `ca_root` to servers signed (less manual work for root CA rotation) | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | Post-quantum signatures (ML-DSA). Go 1.27 already supports them for certificates and TLS; proceed while checking support in JWS (go-jose), lego and nginx / OpenSSL | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | HSM / KMS for the intermediate CA key, revocation checks in the library | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 

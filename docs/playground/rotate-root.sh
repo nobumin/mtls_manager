@@ -2,10 +2,10 @@
 # ルート CA の入れ替えを練習する（暗号の方式が破られた場合を想定し、別の方式へ切り替える）。
 # 通信を止めずに入れ替えられることを、各段階の後の check.sh で確かめ、かかった時間を表示する。
 #   1. オフラインの端末（ここでは mtls-manager のコンテナ）で、新しいルート CA と中間 CA を別の方式で作る
-#   2. 各サーバと管理者に新旧のルート CA を入れる（ca_root を変え、更新して ca.pem に新旧を書き出し、アプリを再起動する）
+#   2. 各サーバと管理者に新旧のルート CA を入れる（ca_root を変えて mtls-agent に SIGHUP〔systemctl reload と同じ〕。mtls-agent が更新して ca.pem に新旧を書き出し、Go のアプリは 30 秒以内に読み直す。再起動はしない）
 #   3. CA を新しい中間 CA に切り替え、管理者の証明書を新しい方式の鍵ですぐ取り直す（管理画面は新しい系統の証明書だけを受け入れる）
-#   4. 各サーバの鍵の種類（key_type）も別の方式にして、すぐ更新する
-#   5. 古いルート CA を外す
+#   4. 各サーバの鍵の種類（key_type）も別の方式にして、SIGHUP ですぐ更新する
+#   5. 古いルート CA を外す（ca_root を変えて SIGHUP）
 # 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096。中間 CA・各サーバ・管理者の鍵は、RSA なら rsa-3072、それ以外は ecdsa-p256）
 # ルート CA が変わるので、管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。
 set -euo pipefail
@@ -49,8 +49,28 @@ verify() {
 }
 # put_root SERVICE FILE: mtls-manager の FILE を、SERVICE の mtls-agent の ca_root にする
 put_root() { m cat "$2" | dc exec -T "$1" sh -c 'cat > /etc/mtls-agent/root.crt'; }
-# renew SERVICE: SERVICE の証明書をすぐ更新する（ca_root を読み直し、ca.pem も書き出し直す）
-renew() { dc exec -T "$1" mtls-agent renew -force -config /etc/mtls-agent/config.yaml >/dev/null; }
+# reload SERVICE: SERVICE の常駐の mtls-agent に SIGHUP を送る（systemctl reload と同じ。設定を読み直して、すぐ更新する）
+reload() {
+  dc exec -T "$1" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = mtls-agent ] && kill -HUP "${p#/proc/}"; done; true'
+}
+# wait_until 説明 コマンド...: コマンドが成功するまで（30 秒まで）待つ
+wait_until() {
+  local what=$1; shift
+  for _ in $(seq 30); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  fail "$(t "$what を待ったが、30 秒たっても終わらない" "gave up waiting for $what after 30 seconds")"
+}
+# ca_count SERVICE N: SERVICE の ca.pem（アプリが読むルート CA）が N 枚になったか
+ca_count() { [ "$(dc exec -T "$1" grep -c 'BEGIN CERTIFICATE' /etc/mtls-agent/tls/ca.pem)" = "$2" ]; }
+# leaf_key SERVICE KEY: SERVICE の証明書の鍵の種類が KEY になったか（mtls-agent check の「暗号の方式」の 1 行目）
+leaf_key() { dc exec -T "$1" mtls-agent check -config /etc/mtls-agent/config.yaml | sed -n '/^  /{p;q;}' | grep -q " $2"; }
+# app_reload: Go のアプリ（mtls ライブラリ）は、証明書とルート CA のファイルを 30 秒ごとに確かめて読み直す
+app_reload() {
+  printf '   %s\n' "$(t "Go のアプリが読み直すのを待つ（30 秒）" "waiting for the Go application to reload (30 seconds)")"
+  sleep 31
+}
 
 step "$(t "1/5 新しいルート CA（$ROOT_KEY）と中間 CA（$KEY）を作る" "1/5 Create a new root CA ($ROOT_KEY) and intermediate CA ($KEY)")"
 m mtlsctl root create -out-dir "$NEW" -cn "Playground Root CA $STAMP" -org mtls-playground -key-type "$ROOT_KEY" -validity 2y >/dev/null
@@ -60,17 +80,16 @@ m mtlsctl intermediate sign -root-cert "$NEW/root.crt" -root-key "$NEW/root.key"
 m sh -c "cat /etc/mtls-ca/root.crt $NEW/root.crt > $NEW/both.crt"
 printf '   %s\n' "$(t "開始から $(elapsed) 秒" "$(elapsed) seconds since start")"
 
-step "$(t "2/5 各サーバと管理者に新旧のルート CA を入れる（更新して ca.pem に新旧を書き出し、アプリを再起動する）" "2/5 Add the new root CA alongside the old one on every server and for the administrator (renew to write both into ca.pem, then restart the applications)")"
+step "$(t "2/5 各サーバと管理者に新旧のルート CA を入れる（ca_root を変えて reload。再起動はしない）" "2/5 Add the new root CA alongside the old one on every server and for the administrator (change ca_root and reload; no restart)")"
 for s in server-a server-b; do
   put_root "$s" "$NEW/both.crt"
-  renew "$s"
+  reload "$s"
 done
-# mtls-agent は ca_root を、Go のアプリ（mtls ライブラリ）は ca.pem を、起動時に読む。再起動して読み直させる
-# （server-b の nginx は、更新後のコマンドで reload 済み）
-dc restart server-a server-b >/dev/null 2>&1
+# mtls-agent は設定を読み直して更新し、ca.pem に新旧を書き出す（server-b の nginx は、更新後のコマンドで reload される）
+for s in server-a server-b; do wait_until "$(t "$s の ca.pem が新旧の 2 枚になる" "$s ca.pem to contain both roots")" ca_count "$s" 2; done
 m cp "$NEW/both.crt" /etc/mtls-agent-admin/root.crt
 ./renew-admin.sh --quiet >/dev/null
-sleep 3
+app_reload
 verify
 
 step "$(t "3/5 CA を新しい中間 CA に切り替え、管理者の証明書を $KEY の鍵で取り直す" "3/5 Switch the CA to the new intermediate CA and re-obtain the administrator certificate with a $KEY key")"
@@ -86,24 +105,25 @@ m sh -c "sed -i '/^key_type:/d' /etc/mtls-agent-admin/config.yaml && echo 'key_t
 ./renew-admin.sh --quiet >/dev/null
 verify
 
-step "$(t "4/5 各サーバの鍵の種類を $KEY にして、すぐ更新する" "4/5 Change the key type of every server to $KEY and renew now")"
+step "$(t "4/5 各サーバの鍵の種類を $KEY にして、reload ですぐ更新する" "4/5 Change the key type of every server to $KEY and renew now with a reload")"
 for s in server-a server-b; do
   dc exec -T "$s" sh -c "sed -i '/^key_type:/d' /etc/mtls-agent/config.yaml && echo 'key_type: \"$KEY\"' >> /etc/mtls-agent/config.yaml"
-  renew "$s"
+  reload "$s"
 done
-# Go のアプリは証明書のファイルを 30 秒ごとに読み直す（読み直すまでは、古い系統の証明書でも新旧の両方を信頼する相手に通じる）
-sleep 31
+for s in server-a server-b; do wait_until "$(t "$s の証明書の鍵が $KEY になる" "$s certificate key to become $KEY")" leaf_key "$s" "$KEY"; done
+# 読み直すまでは古い系統の証明書を使うが、相手は新旧の両方を信頼しているので通じる
+app_reload
 verify
 
-step "$(t "5/5 古いルート CA を外す" "5/5 Remove the old root CA")"
+step "$(t "5/5 古いルート CA を外す（ca_root を変えて reload）" "5/5 Remove the old root CA (change ca_root and reload)")"
 for s in server-a server-b; do
   put_root "$s" "$NEW/root.crt"
-  renew "$s"
+  reload "$s"
 done
-dc restart server-a server-b >/dev/null 2>&1
+for s in server-a server-b; do wait_until "$(t "$s の ca.pem が新しい 1 枚になる" "$s ca.pem to contain only the new root")" ca_count "$s" 1; done
 m cp "$NEW/root.crt" /etc/mtls-agent-admin/root.crt
 ./renew-admin.sh --quiet >/dev/null
-sleep 3
+app_reload
 verify
 
 printf '\n%s\n' "$(t "ルート CA を入れ替えた（$(elapsed) 秒）。方式は次のとおり:" "Rotated the root CA ($(elapsed) seconds). Algorithms in use:")"

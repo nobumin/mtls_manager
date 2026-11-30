@@ -286,15 +286,15 @@ After each stage, `./check.sh` runs to confirm that communication never stops.
 | Stage | What it does | Time since start (example) |
 | --- | --- | --- |
 | 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
-| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (renew to write both into `ca.pem`, then restart the applications) | 11 seconds |
-| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away with a key of the new algorithm (the admin UI accepts only certificates from the new hierarchy) | 15 seconds |
-| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now | 50 seconds |
-| 5/5 | Remove the old root CA | 60 seconds |
+| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (change `ca_root` and send SIGHUP to mtls-agent; mtls-agent renews and writes both roots into `ca.pem`, and the Go application reloads them within 30 seconds) | 38 seconds |
+| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away with a key of the new algorithm (the admin UI accepts only certificates from the new hierarchy) | 42 seconds |
+| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now with SIGHUP | 76 seconds |
+| 5/5 | Remove the old root CA (change `ca_root` and send SIGHUP) | 113 seconds |
 
-About 30 seconds of stage 4/5 is waiting for the Go application to reload its new certificate. At the end, `mtls-agent check` shows that the key type and signature of the certificates of server-a and the administrator use the new algorithm.
+server-a and server-b are never restarted (SIGHUP is the same as `systemctl reload mtls-agent`). Most of the time is waiting for the Go application to reload its certificate and root CA files (30 seconds each time).
+At the end, `mtls-agent check` shows that the key type and signature of the certificates of server-a and the administrator use the new algorithm.
 
-> Stage 2/5 restarts the applications because mtls-agent reads `ca_root`, and the Go application reads `ca.pem`, only when they start.
-> If you skip that and go to stage 3/5, peers that received certificates from the new root are rejected and communication stops.
+> If you go to stage 3/5 without sending SIGHUP in stage 2/5 (only replacing the `ca_root` file), `ca.pem` still holds only the old root, so peers that received certificates from the new root are rejected and communication stops.
 > The root CA changes, so to open the admin UI, import the new `out/root.crt` and `out/admin.p12` into your browser again.
 
 

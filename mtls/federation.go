@@ -26,8 +26,8 @@ import (
 
 // trustStore は自分のルート CA と、検証を通った連携先を持つ。
 type trustStore struct {
-	ownRoots   []*x509.Certificate
-	ownPool    *x509.CertPool
+	// ca は自分のルート CA（CAFile）。ファイルが変わると読み直す（ルート CA の入れ替え）。
+	ca         *caStore
 	bundleFile string
 	ownDomains []string
 	src        *Source
@@ -41,20 +41,8 @@ type trustStore struct {
 	expired   bool
 }
 
-func newTrustStore(c Config, src *Source) (*trustStore, error) {
-	data, err := os.ReadFile(c.CAFile)
-	if err != nil {
-		return nil, err
-	}
-	roots, err := parseCerts(data)
-	if err != nil {
-		return nil, fmt.Errorf("mtls: %s: %w", c.CAFile, err)
-	}
-	pool := x509.NewCertPool()
-	for _, r := range roots {
-		pool.AddCert(r)
-	}
-	t := &trustStore{ownRoots: roots, ownPool: pool, bundleFile: c.TrustBundleFile, ownDomains: c.OwnDomains, src: src, interval: c.ReloadInterval, log: c.Logger}
+func newTrustStore(c Config, src *Source, ca *caStore) (*trustStore, error) {
+	t := &trustStore{ca: ca, bundleFile: c.TrustBundleFile, ownDomains: c.OwnDomains, src: src, interval: c.ReloadInterval, log: c.Logger}
 	t.reload(time.Now())
 	return t, nil
 }
@@ -153,12 +141,13 @@ func (t *trustStore) load(now time.Time) (*federation.Verified, error) {
 	if err != nil {
 		return nil, err
 	}
-	scope, err := federation.OwnScope(inter, t.ownPool, t.ownDomains)
+	ownRoots, ownPool := t.ca.current()
+	scope, err := federation.OwnScope(inter, ownPool, t.ownDomains)
 	if err != nil {
 		return nil, err
 	}
 	return federation.Verify(strings.TrimSpace(string(data)), federation.VerifyOptions{
-		OwnRoots: t.ownRoots, OwnScope: scope, SignerConstraints: inter.PermittedDNSDomains, Now: now,
+		OwnRoots: ownRoots, OwnScope: scope, SignerConstraints: inter.PermittedDNSDomains, Now: now,
 	})
 }
 
@@ -200,7 +189,8 @@ func (t *trustStore) verifyConnection(server bool, allowed []string) func(tls.Co
 			inters.AddCert(c)
 		}
 		partners := t.partners(time.Now())
-		roots := t.ownPool.Clone()
+		ownRoots, ownPool := t.ca.current()
+		roots := ownPool.Clone()
 		for _, p := range partners {
 			for _, r := range p.Roots {
 				roots.AddCert(r)
@@ -219,7 +209,7 @@ func (t *trustStore) verifyConnection(server bool, allowed []string) func(tls.Co
 		viaOwn, viaPartner := false, false
 		for _, chain := range chains {
 			root := chain[len(chain)-1]
-			if slices.ContainsFunc(t.ownRoots, root.Equal) {
+			if slices.ContainsFunc(ownRoots, root.Equal) {
 				viaOwn = true
 				break
 			}
