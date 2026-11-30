@@ -259,6 +259,7 @@ Adjust the location in your backups ([14.](#14-backup-and-restore)) accordingly.
 | Quarterly | Test restoring from backup (section 14, in a separate environment) |
 | Every 2 years (before 30 days remain) | Rotate the intermediate ([operations guide](operations.md#rotating-the-intermediate-ca-before-it-expires)) |
 | Every 10 years (plan from 1 year before) | Rotate the root ([operations guide](operations.md#rotating-the-root-ca)) |
+| Yearly | Drill a root CA rotation in the playground (`rotate-root.sh`, so you can do it quickly when an algorithm is broken) |
 
 ## 12. Failure impact and response
 
@@ -278,6 +279,7 @@ Adjust the location in your backups ([14.](#14-backup-and-restore)) accordingly.
 | An EAB key (HMAC) leaked | Revoke that EAB key and deliver a new one. Check the account count of the key on the admin UI's EAB page for unexpected registrations |
 | Intermediate key leaked | ① Stop the CA ② Create a new intermediate and switch the CA ③ Certificates from the old intermediate expire within 24 hours ④ Assuming no certificates outside the name constraints can exist, investigate impersonation within them |
 | Root key leaked | Rebuild everything. Create a new root and intermediate, and set every server's `ca_root` to the new root only (remove the old root from trust) |
+| An algorithm is broken (e.g. ECDSA) | Replace the root CA, the intermediate CA and the server keys with **a different algorithm**. Forgery cannot be prevented until the old root is removed, so do it without waiting. Federation announcements and revocation cannot be relied on ([operations guide](operations.md#when-an-algorithm-is-broken)) |
 | An admin certificate leaked | Revoke that admin's certificate and EAB key (**either one locks them out immediately**). If names are listed individually, also remove it from `admin.allowed_clients`. If the admin was read-only, nothing could be changed (and no secrets are displayed). If the admin is in `admin.operators`, check the audit log (`category=audit`: `admin UI: issued an EAB key` / `admin UI: revoked an EAB key` / `admin UI: revoked a certificate`), revoke any EAB keys issued without authorization, and have servers whose certificates were revoked obtain new ones (`systemctl reload mtls-agent`) |
 
 ## 14. Backup and restore

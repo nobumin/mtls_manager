@@ -55,6 +55,7 @@ What mtls_manager protects against, and what it does not. Please read this befor
 | Identity of the two approvers (federation, CLI) | The admin UI checks the operating admin's name with the login certificate (mTLS). The `-by` name in `mtlsctl federation`, however, is self-declared, and only "requester and approver have different names" can be checked. Approval must use the same channel as the request (across channels, one person could appear as two names). Approve in the admin UI, and review the records of partners requested or approved via the CLI (marked "includes CLI (self-declared)" in the UI). Restrict logins to the CA server |
 | Software that cannot check partner scopes (federation) | nginx etc. cannot check per-partner scopes. Use a separate port for partner connections, trust only that partner's root there, and limit the allowlist to exact names ([operations guide](operations.md#federating-with-another-organization)) |
 | Delayed suspension (federation) | If traffic between the CA and the servers is blocked, a suspension does not arrive and the partner may stay trusted until the trust bundle expires (2 days by default) in the worst case. In urgent cases, also remove the partner from application `AllowedPeers` |
+| An algorithm is broken | Certificates using the broken algorithm can be forged by anyone. This cannot be prevented until the root CA is replaced with one using a different algorithm and the old root is removed. How fast you rotate decides how long you are exposed, so drill the procedure ([operations guide](operations.md#when-an-algorithm-is-broken)) with the playground's `rotate-root.sh` |
 
 ## Crypto agility (preparing to replace algorithms)
 
@@ -71,6 +72,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
 | Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange |
 | Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
+| Rotating when an algorithm is broken | A procedure to move to a root CA with a different algorithm without stopping communication ([operations guide](operations.md#when-an-algorithm-is-broken)). It can be drilled with the playground's `rotate-root.sh` (about one minute for two servers and the administrator) |
 
 ### Principles
 
@@ -83,7 +85,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Item | Plan |
 | --- | --- |
 | Narrowing accepted algorithms by configuration (e.g. stop RSA), requiring hybrid key exchange | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
-| A procedure for when an algorithm is broken (unlike a key leak, federation announcements cannot be used) and root CA rotation drills | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
+| Less manual work for root CA rotation (mtls-agent and the `mtls` library reloading root CAs without a restart, distributing `ca_root` signed), reviewing the default lifetimes | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | Post-quantum signatures (ML-DSA). Go 1.27 already supports them for certificates and TLS; proceed while checking support in JWS (go-jose), lego and nginx / OpenSSL | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | HSM / KMS for the intermediate CA key, revocation checks in the library | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 

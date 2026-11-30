@@ -273,6 +273,31 @@ You can also revoke a certificate under "Issued certificates".
 > mtls_manager limits exposure with short certificate lifetimes. Even a revoked certificate is accepted by the Go application and nginx until it
 > expires ([operations guide](../en/operations.md#revoking-a-certificate)). After revoking, start over from 6. Clean up to try again.
 
+### Drilling a root CA rotation
+
+You can drill replacing the root CA with a different algorithm, as if the current one were broken ([operations guide](../en/operations.md#when-an-algorithm-is-broken)).
+After each stage, `./check.sh` runs to confirm that communication never stops.
+
+```bash
+./rotate-root.sh              # ECDSA → RSA (root rsa-4096; intermediate and servers rsa-3072)
+./rotate-root.sh ecdsa-p384   # rotate again back to ECDSA (root ecdsa-p384; intermediate and servers ecdsa-p256)
+```
+
+| Stage | What it does | Time since start (example) |
+| --- | --- | --- |
+| 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
+| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (renew to write both into `ca.pem`, then restart the applications) | 11 seconds |
+| 3/5 | Switch the CA to the new intermediate CA | 13 seconds |
+| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now | 50 seconds |
+| 5/5 | Remove the old root CA | 60 seconds |
+
+About 30 seconds of stage 4/5 is waiting for the Go application to reload its new certificate. At the end, `mtls-agent check` shows that the key type and signature of each certificate use the new algorithm.
+
+> Stage 2/5 restarts the applications because mtls-agent reads `ca_root`, and the Go application reads `ca.pem`, only when they start.
+> If you skip that and go to stage 3/5, peers that received certificates from the new root are rejected and communication stops.
+> The root CA changes, so to open the admin UI, import the new `out/root.crt` and `out/admin.p12` into your browser again.
+
+
 ## 6. Clean up
 
 Remove the containers, the volumes (CA, keys, certificates) and the images that were built:
@@ -309,5 +334,5 @@ To try again, start over from [1. Start](#1-start).
 | You could open the admin UI yesterday but not today (certificate error) | The administrator's certificate expires in 24 hours. Run `./renew-admin.sh` and import the new `out/admin.p12` ([5.](#renewing-the-administrators-certificate-it-expires-in-24-hours)) |
 | The browser cannot find `ca.playground.internal` | Check the hosts entry from 4-1 |
 | After rebuilding the environment you cannot get into the admin UI (certificate error) | Rebuilding creates a new root CA. Remove the old administrator's certificate and root CA from your browser / OS, and import the new `out/admin.p12` and `out/root.crt` |
-| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh` |
+| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh rotate-root.sh` |
 | Messages are in Japanese | Run `export MTLS_LANG=en` in the shell you use. If the containers are already running, run `docker compose up -d` again so they pick it up |
