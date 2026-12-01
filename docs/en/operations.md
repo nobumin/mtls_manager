@@ -108,6 +108,7 @@ Do this when the root CA is close to expiring, when its key may have leaked, or 
    Check under "Algorithms:" that the end-entity certificate and the intermediate CA belong to the new hierarchy.
 5. On every server, set `ca_root` to the new root only, and run `sudo systemctl reload mtls-agent` as in step 2 (Go applications reload within 30 seconds).
    Check that `output.ca` now contains one root (the `grep -c` above prints 1). Remove the old root CA from the administrator's `ca_root` and from the browser / OS too.
+   The reloaded root CAs apply to new connections; established connections (keep-alive, HTTP/2) continue. If the algorithm is broken, restart the applications (nginx too) afterwards to drop established connections ([next section](#when-an-algorithm-is-broken)).
 
 In the playground, you can drill this procedure with `./rotate-root.sh` (about two minutes for two servers and the administrator, about 90 seconds of which is waiting for the Go application to reload; see the [playground guide](../playground/README.en.md#drilling-a-root-ca-rotation)).
 
@@ -140,6 +141,7 @@ Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key
 | Revocation | Useful to assess damage | Cannot be relied on (forged certificates are not in the CA's records; the `mtls` library and mtls-agent do not check CRLs) |
 
 - Until step 5 (removing the old root), certificates forged under the old hierarchy are still accepted. Run steps 2 to 5 back to back.
+- After step 5, restart the applications on every server (Go applications, nginx, etc.). Reloading the root CAs only affects new connections, so connections established earlier with a forged certificate (keep-alive, HTTP/2) would otherwise stay open (an nginx reload also keeps old workers until their connections close).
 - From step 3 on, the admin UI requires an administrator certificate from the new hierarchy. Re-obtain it right after step 3 so you can check for forged certificates and the audit log (`category=audit`).
 - The time it takes depends on the number of servers and whether distributing `ca_root` and running `systemctl reload mtls-agent` are automated (about two minutes for the playground's two servers and the administrator, about 90 seconds of which is waiting for the Go application to reload).
   With many servers, distribute `ca_root` with configuration management (Ansible etc.) so `systemctl reload mtls-agent` can run on all servers at once.

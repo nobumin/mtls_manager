@@ -233,6 +233,7 @@ client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
 証明書とルート CA（`CAFile`）のファイルが更新されると、再起動なしで新しいものを使います（`ReloadInterval`、既定 30 秒ごとに確かめる）。動く例は `examples/go/` にあります。
+返り値の `tls.Config` の `VerifyConnection` は差し替えないでください（相手の証明書の検証とホスト名の確認をしています）。接続を許可する相手は `AllowedPeers` で指定し、独自の確認を足すときは元の関数を呼んでから行います。
 接続ごとの TLS の版・鍵交換の方式（耐量子のハイブリッドか）・相手の鍵の種類を記録するには、`http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します（[運用ガイド](operations.md#使っている暗号の方式を確かめる)）。
 
 ### nginx

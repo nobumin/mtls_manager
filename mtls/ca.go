@@ -99,47 +99,70 @@ func (c *caStore) reloadLocked() {
 	c.log.Info(i18n.T("mtls: ルート CA を読み直した", "mtls: reloaded the root CAs"), "roots", subjects)
 }
 
-// serverConfig は、クライアント証明書を確かめるルート CA（ClientCAs）を、握手ごとにその時点のものにした tls.Config を返す
-// （tls.Config.GetConfigForClient に設定する）。ルート CA が変わったときだけ作り直す。
-func (c *caStore) serverConfig(base *tls.Config) func(*tls.ClientHelloInfo) (*tls.Config, error) {
-	var mu sync.Mutex
-	var cachedPool *x509.CertPool
-	var cached *tls.Config
-	return func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		_, pool := c.current()
-		mu.Lock()
-		defer mu.Unlock()
-		if pool != cachedPool {
-			cfg := base.Clone()
-			cfg.ClientCAs = pool
-			cached, cachedPool = cfg, pool
-		}
-		return cached, nil
+// 相手の証明書の検証。ルート CA を読み直せるよう、tls パッケージの標準の検証（RootCAs / ClientCAs は作った時点で固定）の代わりに、
+// その時点のルート CA で確かめる。同じ検証を 2 か所に置く:
+//   - VerifyConnection（セッション再開でも呼ばれる。クライアント側はホスト名も確かめる）
+//   - VerifyPeerCertificate（利用者が返り値の VerifyConnection を差し替えても、チェーンの検証が残るように。再開では呼ばれない）
+
+// verifyChain は、certs（先頭が相手の証明書）が pool のルート CA につながり、用途（usage）が合うことを確かめる。
+// dnsName が空でなければ、ホスト名も確かめる。
+func verifyChain(certs []*x509.Certificate, pool *x509.CertPool, usage x509.ExtKeyUsage, dnsName string) error {
+	if len(certs) == 0 {
+		return errors.New(i18n.T("mtls: 相手が証明書を提示しなかった", "mtls: the peer presented no certificate"))
 	}
+	inters := x509.NewCertPool()
+	for _, ic := range certs[1:] {
+		inters.AddCert(ic)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{Roots: pool, Intermediates: inters, DNSName: dnsName, KeyUsages: []x509.ExtKeyUsage{usage}})
+	if err != nil {
+		return fmt.Errorf(i18n.T("mtls: 相手の証明書を検証できない: %w", "mtls: cannot verify the peer certificate: %w"), err)
+	}
+	verified.add(certs[0])
+	return nil
+}
+
+// parseRaw は tls.Config.VerifyPeerCertificate に渡される証明書（DER）を読む。
+func parseRaw(raw [][]byte) ([]*x509.Certificate, error) {
+	certs := make([]*x509.Certificate, 0, len(raw))
+	for _, der := range raw {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf(i18n.T("mtls: 相手の証明書を読めない: %w", "mtls: cannot parse the peer certificate: %w"), err)
+		}
+		certs = append(certs, c)
+	}
+	return certs, nil
 }
 
 // verifyServer は、サーバ証明書がその時点のルート CA につながり、接続先のホスト名に一致することを確かめる
 // （クライアント側の tls.Config.VerifyConnection。InsecureSkipVerify と組で使う。Go の推奨する方法）。
 func (c *caStore) verifyServer(cs tls.ConnectionState) error {
-	if len(cs.PeerCertificates) == 0 {
-		return errors.New(i18n.T("mtls: 相手が証明書を提示しなかった", "mtls: the peer presented no certificate"))
-	}
 	// ServerName は SNI に載せた名前で、IP アドレスに接続すると空になる（Go は IP を SNI に載せない）。
 	// 空のまま検証するとホスト名を確かめないことになるので、拒否する（証明書には IP アドレスを載せないので、元から通らない）。
 	if cs.ServerName == "" {
 		return errors.New(i18n.T("mtls: ホスト名（DNS 名）で接続する（IP アドレスでの接続はホスト名を確かめられない。tls.Config.ServerName を指定する）", "mtls: connect by host name (DNS name); a connection by IP address cannot check the host name (set tls.Config.ServerName)"))
 	}
 	_, pool := c.current()
-	inters := x509.NewCertPool()
-	for _, ic := range cs.PeerCertificates[1:] {
-		inters.AddCert(ic)
+	return verifyChain(cs.PeerCertificates, pool, x509.ExtKeyUsageServerAuth, cs.ServerName)
+}
+
+// verifyClient は、クライアント証明書がその時点のルート CA につながることを確かめる（サーバ側の tls.Config.VerifyConnection。
+// ClientAuth: tls.RequireAnyClientCert と組で使う）。
+func (c *caStore) verifyClient(cs tls.ConnectionState) error {
+	_, pool := c.current()
+	return verifyChain(cs.PeerCertificates, pool, x509.ExtKeyUsageClientAuth, "")
+}
+
+// verifyRaw は tls.Config.VerifyPeerCertificate に設定する関数を返す。相手の証明書のチェーンが、その時点のルート CA に
+// つながることを確かめる（ホスト名は確かめない。VerifyPeerCertificate には接続先の名前が渡されないため）。
+func (c *caStore) verifyRaw(usage x509.ExtKeyUsage) func([][]byte, [][]*x509.Certificate) error {
+	return func(raw [][]byte, _ [][]*x509.Certificate) error {
+		certs, err := parseRaw(raw)
+		if err != nil {
+			return err
+		}
+		_, pool := c.current()
+		return verifyChain(certs, pool, usage, "")
 	}
-	_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{
-		Roots: pool, Intermediates: inters, DNSName: cs.ServerName,
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	})
-	if err != nil {
-		return fmt.Errorf(i18n.T("mtls: 相手の証明書を検証できない: %w", "mtls: cannot verify the peer certificate: %w"), err)
-	}
-	return nil
 }

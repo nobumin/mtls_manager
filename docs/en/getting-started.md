@@ -235,6 +235,7 @@ client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
 Renewed certificates and root CAs (`CAFile`) are picked up without a restart (checked every `ReloadInterval`, 30 seconds by default). Working examples live in `examples/go/`.
+Do not replace `VerifyConnection` on the returned `tls.Config` (it verifies the peer certificate and checks the host name). Specify the peers to allow with `AllowedPeers`; to add your own check, call the original function first.
 To log the TLS version, key exchange (post-quantum hybrid or not) and peer key type of every connection, pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server` ([operations guide](operations.md#checking-the-algorithms-in-use)).
 
 ### nginx
