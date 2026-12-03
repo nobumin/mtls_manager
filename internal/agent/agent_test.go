@@ -574,3 +574,42 @@ func TestAccountKeyTypeKeepsPreviousOldKey(t *testing.T) {
 		t.Fatal("前の古い鍵が上書きされた")
 	}
 }
+
+// .old が今の鍵と同じ（.old を書いた後、account_key を置き換える前に止まった）ときは、今のアカウントを無効化しない。
+// 登録し直せない（HMAC が無い）まま account_key_type を変えても、今のアカウントのまま取得でき、.old は消える。
+func TestRetireOldAccountKeepsCurrentAccount(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ca := testca.Start(t, nil)
+	kid, _, hmacB64 := ca.AddEAB(t, web1)
+	listen := freeAddr(t)
+	ca.SetTarget(config.ChallengeHTTP01, listen)
+	cfg := newConfig(t, ca, kid, hmacB64)
+	cfg.Challenge = config.AgentChallenge{Type: config.ChallengeHTTP01, Listen: listen}
+	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := pki.LoadPrivateKey(cfg.AccountKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.SavePrivateKey(cfg.AccountKey+oldKeySuffix, cur); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.EAB.HMACFile); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.AccountKeyType = pki.KeyECDSAP384
+	a := newAgent(t, cfg, ca)
+	if err := a.Obtain(ctx); err != nil {
+		t.Fatalf("今のアカウントで取得できない: %v", err)
+	}
+	if _, err := os.Stat(cfg.AccountKey + oldKeySuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".old が残っている: %v", err)
+	}
+	acct, err := (&acme.Client{Key: cur, DirectoryURL: cfg.CAURL, HTTPClient: a.http}).GetReg(ctx, "")
+	if err != nil || acct.Status != acme.StatusValid {
+		t.Fatalf("今のアカウントが有効でない: %+v %v", acct, err)
+	}
+}

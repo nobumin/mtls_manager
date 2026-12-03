@@ -248,7 +248,7 @@ func (a *Agent) acmeClient(ctx context.Context) (*acme.Client, error) {
 		return nil, fmt.Errorf(i18n.T("アカウントを用意できない: %w", "cannot prepare the account: %w"), err)
 	}
 	// 入れ替えの後に残った古いアカウントを無効化する（入れ替えた直後と、前回できなかったときの再試行）。
-	a.retireOldAccount(ctx)
+	a.retireOldAccount(ctx, c.Key)
 	a.client = c
 	return c, nil
 }
@@ -312,6 +312,8 @@ func (a *Agent) replaceAccountKey(ctx context.Context, current string, old crypt
 		return nil, err
 	}
 	if err := pki.WriteFileAtomic(a.cfg.AccountKey, data, 0o600); err != nil {
+		// account_key は古い鍵のまま。同じ鍵の .old を残すと「入れ替えが済んだ後の古い鍵」と区別できないので消す。
+		_ = os.Remove(a.cfg.AccountKey + oldKeySuffix)
 		return nil, fmt.Errorf("account_key: %w", err)
 	}
 	_ = os.Remove(pending)
@@ -351,7 +353,8 @@ const (
 
 // retireOldAccount は、account_key.old があれば、その鍵の古いアカウントを CA で無効化して account_key.old を消す。
 // CA がその鍵の方式をもう受け付けていない等で無効化できなければ、警告して account_key.old を残す（次に CA へつなぐときにまた試す）。
-func (a *Agent) retireOldAccount(ctx context.Context) {
+// account_key.old が今の鍵（current）と同じなら、入れ替えが済む前に止まったもの（今のアカウントの鍵）なので、無効化せずに消す。
+func (a *Agent) retireOldAccount(ctx context.Context, current crypto.Signer) {
 	path := a.cfg.AccountKey + oldKeySuffix
 	old, err := pki.LoadPrivateKey(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -359,6 +362,12 @@ func (a *Agent) retireOldAccount(ctx context.Context) {
 	}
 	if err != nil {
 		a.log.Warn(i18n.T("退避した古いアカウント鍵を読めない", "cannot read the saved old account key"), "path", path, "err", err)
+		return
+	}
+	if pki.PublicKeyEqual(old.Public(), current.Public()) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			a.log.Warn(i18n.T("退避した古いアカウント鍵を消せない", "cannot remove the saved old account key"), "path", path, "err", err)
+		}
 		return
 	}
 	c := &acme.Client{Key: old, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
