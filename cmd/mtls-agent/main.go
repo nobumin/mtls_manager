@@ -43,7 +43,7 @@ func main() {
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" || cmd == "-version" || cmd == "--version" {
-		fmt.Println("mtls-agent", version.Version)
+		fmt.Println("mtls-agent", version.String())
 		return
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)

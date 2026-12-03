@@ -107,7 +107,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <hex> [-reason 1]
 | `eab.kid` | | kid printed by `mtlsctl eab create`; used only for the first registration |
 | `eab.hmac_file` | | HMAC key file (**must be 0600**). Can also be given via the `MTLS_AGENT_EAB_HMAC` environment variable. Not needed after registration |
 | `names` | (required) | Names (FQDNs) on the certificate. Must be allowed by the EAB key |
-| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` |
+| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` (post-quantum signatures; peers need OpenSSL 3.5 or later; see the [operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)) |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`, tls-alpn-01: `":443"` | Address opened only during validation |
 | `challenge.webroot` | | If set, http-01 writes response files into an existing web server's document root instead of listening |

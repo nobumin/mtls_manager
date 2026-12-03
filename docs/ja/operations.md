@@ -134,7 +134,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 
 | | 鍵の漏えい | 方式が破られた |
 | --- | --- | --- |
-| 新しいルート CA・中間 CA | 同じ方式でよい | **別の方式**で作る（`mtlsctl` の `-key-type`。例: ECDSA が破られたら RSA）。同じ数学に基づく方式（ECDSA と Ed25519 はどちらも楕円曲線）は避ける |
+| 新しいルート CA・中間 CA | 同じ方式でよい | **別の方式**で作る（`mtlsctl` の `-key-type`。例: ECDSA が破られたら RSA）。同じ数学に基づく方式（ECDSA と Ed25519 はどちらも楕円曲線）は避ける。原因が量子計算機なら ML-DSA にする（[次の節](#耐量子の署名ml-dsaへ移る)） |
 | 各サーバと管理者の鍵（`key_type`） | 変えなくてよい | 別の方式にする（各サーバは手順 4 の前、管理者は手順 3 の直後に取り直すとき）。証明書は公開されているので、公開鍵から秘密鍵を求められるほど方式が破られると、古い方式の鍵のままの証明書と秘密鍵の組を揃えられ、なりすませるため。管理者（特に `admin.operators`）を忘れない |
 | 手順 4 の更新 | 待ってもよい | **待たずに**、全サーバですぐ更新する（`systemctl reload mtls-agent`） |
 | 連携版の予告 | 使えない | 使えない（古いルートの署名も偽造できる）。各連携先に停止を依頼し、新しいルート CA で初回の連携（照合と 2 人の承認）をやり直す |
@@ -147,6 +147,39 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
   台数が多い場合は、構成管理の仕組み（Ansible など）で `ca_root` を配り、`systemctl reload mtls-agent` を一斉に行えるようにしておいてください。
 - 方式の入れ替えは年単位のまれな作業なので、playground の `./rotate-root.sh` で手順を練習しておくことをおすすめします。
 
+
+## 耐量子の署名（ML-DSA）へ移る
+
+量子計算機や新しい攻撃で従来の署名（RSA・ECDSA・Ed25519）が破られると、証明書を偽造されます。
+耐量子の署名 **ML-DSA**（FIPS 204）の鍵の種類 `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` を、ルート CA・中間 CA（`mtlsctl` の `-key-type`）と各サーバ（`key_type`）で使えます。
+数字が大きいほど強く、証明書も大きくなります。米国の CNSA 2.0 は `ml-dsa-87` を求めています。
+
+### 移る前に確かめること
+
+| 相手・機能 | ML-DSA の証明書 |
+| --- | --- |
+| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | 使える（Go 1.27 以降でビルドしたもの） |
+| nginx・curl など OpenSSL を使うもの | **OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない |
+| ACME クライアント（lego・certbot・acme.sh・cert-manager など、旧版の mtls-agent） | mtls-ca の ACME サーバの証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないクライアントは ACME サーバにつながらない。**証明書を更新できず、末端の証明書（既定 24 時間）が切れて通信が止まる**。手順 3 の前に、すべてを対応した版（Go 1.27 以降でビルドしたもの、または OpenSSL 3.5 以降を使うもの）にしておく |
+| 上の表に無い TLS の実装（Go 1.27 より前でビルドした Go のアプリ、Java・.NET・rustls・BoringSSL〔Envoy など〕など） | ML-DSA の証明書の検証と、TLS の署名方式（`mldsa44` / `mldsa65` / `mldsa87`）への対応を、移る前に確かめる |
+| TLS 1.2 | **ML-DSA は TLS 1.3 でしか使えない**。TLS 1.2 だけの相手とは、`remote error: tls: internal error` など原因の分かりにくいエラーでつながらない。`mtls.Config.MinVersion`（既定は TLS 1.3）や nginx の `ssl_protocols` で TLS 1.2 を許している場合は、相手が TLS 1.3 を使えることを確かめる |
+| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ。管理者の `key_type` を ML-DSA にするなら、`admin.p12` を作る `openssl pkcs12 -export` にも **OpenSSL 3.5 以降**が要る（playground の bookworm では作れない。`hooks.post_renew` で作っている場合は、更新のたびに失敗する） |
+| 連携版 | **まだ使えない**。トラストバンドルとルート CA の入れ替えの予告の署名（JWS）が ML-DSA に対応していない。**連携版を使う間は、ルート CA・中間 CA とも従来の方式の鍵**にする（mtls-ca は、ルート CA か中間 CA が ML-DSA だと起動しない。`mtlsctl federation` は ML-DSA のルート CA への入れ替えの予告を作らない） |
+| ACME のアカウント鍵 | ECDSA のまま（JWS が ML-DSA に対応していない）。アカウント鍵で偽造できるのは発行の要求で、EAB 鍵で許可された名前の範囲に限られる。公開鍵は CA にしか渡らない |
+
+- 大きさ: 証明書 1 枚が約 7 KB（ECDSA は 1 KB 未満）になり、握手でやり取りするデータが 10 KB 以上増えます。
+- 偽造を防ぐのは **CA（ルート・中間）の署名**です。末端だけを ML-DSA にしても、CA が従来の方式のままでは、破られたときに偽造を防げません。末端の鍵を ML-DSA にすると、公開鍵から秘密鍵を求めてなりすますことを防げます。両方を ML-DSA にしてください。
+
+### 手順
+
+[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。違いは次のとおりです。
+
+1. 手順 1 で、ルート CA を `-key-type ml-dsa-87`、中間 CA を `-key-type ml-dsa-65`（CNSA 2.0 に合わせるなら `ml-dsa-87`）で作る。
+2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.4)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。
+3. 手順 3 で中間 CA を切り替えると、管理画面はブラウザから開けなくなる（ブラウザが ML-DSA に対応するまで）。管理画面をブラウザで使い続ける場合は、使うブラウザの対応を確かめてから手順 3 に進む。
+4. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
+
+移った後の方式は、`mtls-agent check` の「暗号の方式:」と管理画面の概要で確かめられます（[使っている暗号の方式を確かめる](#使っている暗号の方式を確かめる)）。
 
 ## 別の組織と連携する（連携版）
 
