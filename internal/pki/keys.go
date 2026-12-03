@@ -100,6 +100,12 @@ func IsHybridKeyExchange(id tls.CurveID) bool {
 	return false
 }
 
+// IsPostQuantumKeyExchange は、TLS の鍵交換が耐量子の方式（ハイブリッド方式と ML-KEM 単体）かを返す。
+// 通信を保存しておき後で解読する攻撃に備えられているかの棚卸しに使う（表示・記録用）。
+func IsPostQuantumKeyExchange(id tls.CurveID) bool {
+	return IsHybridKeyExchange(id) || id == tls.MLKEM1024
+}
+
 // CheckPublicKey は証明書に載せてよい公開鍵か（種類と強度）を確かめる。
 func CheckPublicKey(pub crypto.PublicKey) error {
 	switch k := pub.(type) {

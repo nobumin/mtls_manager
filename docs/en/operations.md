@@ -341,7 +341,7 @@ Whether a connection is protected against attackers who record traffic now to de
 Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default with Go 1.27. Peers without support fall back to classical key exchange (`X25519` etc.).
 
 - **Go applications**: log the algorithms of every connection whose handshake completed (after confirming that the peer holds its certificate's private key).
-  Filter on the attribute `category=tls`; the `peer` of lines with `hybrid_key_exchange=false` still connects with classical key exchange.
+  Filter on the attribute `category=tls`; the `peer` of lines with `post_quantum_key_exchange=false` still connects with classical key exchange.
   - Receiving side (server): pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server`. Logs once per connection.
   - Connecting side (client): add `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` to the request context. Logs once per handshake (not when a connection is reused). With TLS 1.3, connections where the server rejects your certificate are also logged (the rejection shows up as a request error). What is logged is the server's certificate and the agreed key exchange, so the inventory of servers' algorithms is not affected.
 
@@ -354,11 +354,12 @@ Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default wit
   ```
 
   ```text
-  INFO mtls: connected category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
+  INFO mtls: connected category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false post_quantum_key_exchange=false cipher_suite=TLS_AES_128_GCM_SHA256 peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
   ```
 
   `LogConnection` writes one line per connection (handshake). On servers with many peers that reconnect every time (health checks etc.), pass your own function instead (it receives `mtls.ConnectionInfo`) and count per peer and algorithm.
-  `HybridKeyExchange` is true only for key exchanges that combine classical cryptography with ML-KEM (ML-KEM alone is false).
+  `post_quantum_key_exchange` (`PostQuantumKeyExchange`) is true for post-quantum key exchanges (hybrids, and `MLKEM1024` alone, which `key_exchange: cnsa2` may use). `hybrid_key_exchange` (`HybridKeyExchange`) is true only for key exchanges that combine classical cryptography with ML-KEM (ML-KEM alone is false).
+  `cipher_suite` is the cipher suite, which tells whether the symmetric cipher is AES-128 or AES-256 (CNSA 2.0 requires AES-256; see [security design](security.md#mapping-to-cnsa-20)).
 
 - **Software using OpenSSL, such as nginx and curl**: whether it uses hybrid key exchange depends on the OpenSSL version.
   OpenSSL 3.5 and later prefer `X25519MLKEM768` by default. 3.4 and earlier do not support it and use classical key exchange (Debian 12 ships OpenSSL 3.0, as do the playground's nginx and curl).

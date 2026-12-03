@@ -23,8 +23,13 @@ type ConnectionInfo struct {
 	// KeyExchange は鍵交換の方式（例: "X25519MLKEM768"、"X25519"）。分からなければ空。
 	KeyExchange string
 	// HybridKeyExchange は、鍵交換が耐量子のハイブリッド方式（従来の方式と ML-KEM の組み合わせ）なら true。
-	// 通信を保存しておき後で解読する攻撃に備えられている。ML-KEM 単体の方式は含まない。
+	// ML-KEM 単体の方式（MLKEM1024）は含まない。耐量子かどうかの棚卸しには PostQuantumKeyExchange を使う。
 	HybridKeyExchange bool
+	// PostQuantumKeyExchange は、鍵交換が耐量子の方式（ハイブリッド方式と ML-KEM 単体）なら true。
+	// 通信を保存しておき後で解読する攻撃に備えられている。
+	PostQuantumKeyExchange bool
+	// CipherSuite は暗号スイート（例: "TLS_AES_128_GCM_SHA256"）。共通鍵暗号の強さ（AES-128 か AES-256 か）の棚卸しに使う。
+	CipherSuite string
 	// PeerNames は相手の証明書の DNS 名。
 	PeerNames []string
 	// PeerKeyType は相手の証明書の鍵の種類（例: "ecdsa-p256"。mtls-agent の key_type と同じ表記）。
@@ -37,10 +42,11 @@ type ConnectionInfo struct {
 // 握手が完了した接続（cs.HandshakeComplete が true）の状態を渡す。tls.Config.VerifyConnection の中で
 // 呼ばない（その時点では、相手が証明書の秘密鍵を持つことをまだ確かめていない）。
 func ConnectionInfoOf(cs tls.ConnectionState, server bool) ConnectionInfo {
-	info := ConnectionInfo{Server: server, Version: tls.VersionName(cs.Version)}
+	info := ConnectionInfo{Server: server, Version: tls.VersionName(cs.Version), CipherSuite: tls.CipherSuiteName(cs.CipherSuite)}
 	if cs.CurveID != 0 {
 		info.KeyExchange = cs.CurveID.String()
 		info.HybridKeyExchange = pki.IsHybridKeyExchange(cs.CurveID)
+		info.PostQuantumKeyExchange = pki.IsPostQuantumKeyExchange(cs.CurveID)
 	}
 	if len(cs.PeerCertificates) > 0 {
 		leaf := cs.PeerCertificates[0]
@@ -61,6 +67,7 @@ func LogConnection(log *slog.Logger) func(ConnectionInfo) {
 	return func(c ConnectionInfo) {
 		log.Info(i18n.T("mtls: 接続した", "mtls: connected"), "category", "tls", "server", c.Server, "peer", c.PeerNames,
 			"tls_version", c.Version, "key_exchange", c.KeyExchange, "hybrid_key_exchange", c.HybridKeyExchange,
+			"post_quantum_key_exchange", c.PostQuantumKeyExchange, "cipher_suite", c.CipherSuite,
 			"peer_key", c.PeerKeyType, "peer_signature", c.PeerSignature)
 	}
 }
