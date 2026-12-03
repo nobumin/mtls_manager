@@ -7,6 +7,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
+	"github.com/nobumin/mtls_manager/internal/federation"
 	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/store"
 	"github.com/nobumin/mtls_manager/internal/testca"
@@ -82,5 +83,57 @@ func TestBuild(t *testing.T) {
 		if c.Rejected != (c.Serial == "01") {
 			t.Errorf("証明書 %s: Rejected=%v", c.Serial, c.Rejected)
 		}
+	}
+}
+
+// 連携先: 今のルート・次のルートのどちらかが受け付けない鍵の種類なら拒否される。停止中は数えない。
+func TestBuildPartners(t *testing.T) {
+	p256 := string(pki.EncodeCertsPEM(testca.NewIssuer(t, "b.example.net").Root))
+	p384Iss, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyECDSAP384, pki.KeyECDSAP384, "c.example.net")
+	p384 := string(pki.EncodeCertsPEM(p384Iss.Root))
+	partners := []federation.Partner{
+		{ID: "d-old", State: federation.StateActive, RootCert: p256},
+		{ID: "a-new", State: federation.StateActive, RootCert: p384},
+		{ID: "b-rotating", State: federation.StateActive, RootCert: p256, NextRootCert: p384},
+		{ID: "c-stopped", State: federation.StateSuspended, RootCert: p256},
+		{ID: "e-next-bad", State: federation.StateActive, RootCert: p384, NextRootCert: p256},
+	}
+	rows := BuildPartners(partners, Policy{PartnerRootKeys: []string{pki.KeyECDSAP384}})
+	want := map[string]bool{"a-new": false, "b-rotating": true, "c-stopped": false, "d-old": true, "e-next-bad": false}
+	if len(rows) != len(want) || rows[0].ID != "a-new" {
+		t.Fatalf("行: %+v", rows)
+	}
+	for _, r := range rows {
+		if r.Rejected != want[r.ID] {
+			t.Errorf("%s: Rejected=%v", r.ID, r.Rejected)
+		}
+	}
+	if rows[1].KeyType != pki.KeyECDSAP256 || rows[1].NextKeyType != pki.KeyECDSAP384 {
+		t.Errorf("鍵の種類: %+v", rows[1])
+	}
+	if n := (Report{Partners: rows}).RejectedPartners(); n != 2 {
+		t.Errorf("拒否される連携先 %d 件", n)
+	}
+	for _, r := range BuildPartners(partners, Policy{}) {
+		if r.Rejected {
+			t.Errorf("狭めていないのに拒否: %+v", r)
+		}
+	}
+}
+
+// 次のルートだけが範囲外なら、連携先は拒否せず、次のルートだけを外す。
+func TestBuildPartnersNextOnly(t *testing.T) {
+	p256 := string(pki.EncodeCertsPEM(testca.NewIssuer(t, "b.example.net").Root))
+	p384Iss, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyECDSAP384, pki.KeyECDSAP384, "c.example.net")
+	p384 := string(pki.EncodeCertsPEM(p384Iss.Root))
+	rows := BuildPartners([]federation.Partner{
+		{ID: "e-next-bad", State: federation.StateActive, RootCert: p384, NextRootCert: p256},
+		{ID: "f-stopped", State: federation.StateSuspended, RootCert: p384, NextRootCert: p256},
+	}, Policy{PartnerRootKeys: []string{pki.KeyECDSAP384}})
+	if rows[0].Rejected || !rows[0].NextRejected || rows[1].NextRejected {
+		t.Fatalf("%+v", rows)
+	}
+	if r := (Report{Partners: rows}); r.RejectedPartners() != 0 || r.NextRejectedPartners() != 1 {
+		t.Errorf("件数: %d %d", r.RejectedPartners(), r.NextRejectedPartners())
 	}
 }

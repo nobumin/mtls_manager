@@ -10,6 +10,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
+	"github.com/nobumin/mtls_manager/internal/federation"
 	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/store"
 )
@@ -18,6 +19,7 @@ import (
 type Policy struct {
 	CertKeys          []string
 	AccountAlgorithms []string
+	PartnerRootKeys   []string
 }
 
 // Account はアカウントの棚卸しの 1 行。
@@ -49,6 +51,7 @@ type Cert struct {
 type Report struct {
 	Accounts []Account
 	Certs    []Cert
+	Partners []Partner
 }
 
 // RejectedAccounts は、Policy の下で要求が拒否されるアカウントの数。
@@ -107,7 +110,7 @@ func Build(accounts []store.Account, certs []store.Cert, p Policy, now time.Time
 	return r
 }
 
-// LeafKeyType は、証明書のチェーン（PEM）の先頭の鍵の種類を返す。読めなければ "unknown"。
+// LeafKeyType は、証明書のチェーン（PEM）の先頭の鍵の種類を返す。読めなければ "unknown"（ルート CA 1 枚の PEM にも使う）。
 func LeafKeyType(chainPEM []byte) string {
 	certs, err := pki.ParseCertsPEM(chainPEM)
 	if err != nil || len(certs) == 0 {
@@ -123,4 +126,46 @@ func accountKey(raw json.RawMessage) (keyType, alg string) {
 		return "unknown", ""
 	}
 	return pki.KeyTypeOf(k.Key), pki.AccountAlgorithmOf(k.Key)
+}
+
+// Partner は連携先（連携版）の棚卸しの 1 行。
+type Partner struct {
+	ID    string
+	State string
+	// KeyType は今のルート CA の鍵の種類。NextKeyType は次のルート（入れ替えの予告で取り込んだもの。無ければ空）の鍵の種類。
+	KeyType     string
+	NextKeyType string
+	// Rejected は、Policy の下で今のルートが受け付けられず、この連携先をトラストバンドルに入れないことを表す。
+	// NextRejected は、次のルートだけが受け付けられず、次のルートだけを外す（今のルートで続ける）ことを表す。
+	// 停止中の連携先は数えない（もともと信頼していない）。
+	Rejected     bool
+	NextRejected bool
+}
+
+// RejectedPartners は、Policy の下でトラストバンドルに入らなくなる連携先の数。
+func (r Report) RejectedPartners() int {
+	return count(r.Partners, func(p Partner) bool { return p.Rejected })
+}
+
+// BuildPartners は連携先のルート CA の鍵の種類を棚卸しする（取り込んだだけの連携先も含む）。
+func BuildPartners(partners []federation.Partner, p Policy) []Partner {
+	allowed := func(kt string) bool { return len(p.PartnerRootKeys) == 0 || slices.Contains(p.PartnerRootKeys, kt) }
+	out := make([]Partner, 0, len(partners))
+	for _, fp := range partners {
+		row := Partner{ID: fp.ID, State: fp.State, KeyType: LeafKeyType([]byte(fp.RootCert))}
+		counted := fp.State != federation.StateSuspended
+		row.Rejected = counted && !allowed(row.KeyType)
+		if fp.NextRootCert != "" {
+			row.NextKeyType = LeafKeyType([]byte(fp.NextRootCert))
+			row.NextRejected = counted && !row.Rejected && !allowed(row.NextKeyType)
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b Partner) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// NextRejectedPartners は、Policy の下で次のルートだけを外す（今のルートで続ける）連携先の数。
+func (r Report) NextRejectedPartners() int {
+	return count(r.Partners, func(p Partner) bool { return p.NextRejected })
 }

@@ -133,7 +133,7 @@ func StartWithIssuer(t testing.TB, iss *pki.Issuer, mutate func(*config.CA)) *CA
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, cfg.Federation.BundleValidity.D(), logger); err != nil {
+		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, cfg.Federation.BundleValidity.D(), cfg.Algorithms.PartnerRootKeys, logger); err != nil {
 			t.Fatal(err)
 		}
 	}

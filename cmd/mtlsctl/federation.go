@@ -25,6 +25,8 @@ type fedEnv struct {
 	file     string
 	roots    []*x509.Certificate
 	ownScope []string
+	// rootKeys は受け付ける連携先のルート CA の鍵の種類（CA の algorithms.partner_root_keys。空なら狭めない）。
+	rootKeys []string
 }
 
 func loadFedEnv(configPath string) (*fedEnv, error) {
@@ -54,7 +56,7 @@ func loadFedEnv(configPath string) (*fedEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &fedEnv{file: cfg.Federation.File, roots: roots, ownScope: scope}, nil
+	return &fedEnv{file: cfg.Federation.File, roots: roots, ownScope: scope, rootKeys: cfg.Algorithms.PartnerRootKeys}, nil
 }
 
 // operator は操作した管理者の名前（-by。省略時は SUDO_USER / USER）。
@@ -156,6 +158,9 @@ func fedImport(args []string) error {
 	}
 	rec, root, err := federation.ParseRecord(data)
 	if err != nil {
+		return err
+	}
+	if err := federation.CheckRootKey(root, env.rootKeys); err != nil {
 		return err
 	}
 	if err := federation.Update(env.file, func(f *federation.File) error { return f.Import(*id, rec, root, time.Now(), federation.ByCLI(who)) }); err != nil {
@@ -449,7 +454,7 @@ func fedAnnounce(args []string) error {
 	}
 	var p federation.Partner
 	if err := federation.Update(env.file, func(f *federation.File) error {
-		if err := f.ImportAnnouncement(*id, strings.TrimSpace(string(data)), env.roots, federation.ByCLI(who), time.Now()); err != nil {
+		if err := f.ImportAnnouncement(*id, strings.TrimSpace(string(data)), env.roots, env.rootKeys, federation.ByCLI(who), time.Now()); err != nil {
 			return err
 		}
 		p = *f.Find(*id)
@@ -485,9 +490,9 @@ func fedNext(action string, args []string) error {
 	if err := federation.Update(env.file, func(f *federation.File) error {
 		switch action {
 		case "approve-next":
-			return f.ApproveNext(*id, actor, now)
+			return f.ApproveNext(*id, env.rootKeys, actor, now)
 		case "retire-root":
-			return f.RetireRoot(*id, actor, now)
+			return f.RetireRoot(*id, env.rootKeys, actor, now)
 		default:
 			return f.CancelNext(*id, actor, now)
 		}

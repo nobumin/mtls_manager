@@ -73,7 +73,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 耐量子の署名（ML-DSA） | ルート CA・中間 CA・末端の鍵を ML-DSA（FIPS 204）にでき、ルート CA の入れ替えの手順で通信を止めずに移れる（[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)）。Go のアプリと、OpenSSL 3.5 以降の nginx・curl で使える。管理画面（ブラウザ）・連携版の署名・ACME のアカウント鍵はまだ使えない（連携版を使う間は、ルート CA・中間 CA とも従来の方式。ML-DSA だと mtls-ca が起動しない）。ML-DSA は TLS 1.3 だけで使え、ACME クライアントも ML-DSA への対応が要る（ACME サーバの証明書を中間 CA が署名するため） |
 | 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる。設定 `key_exchange`（ライブラリは `KeyExchange`）で、従来の方式に落ちないよう耐量子の方式だけに限れる（`hybrid`、または CNSA 2.0 に合わせた `cnsa2`。[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。`GODEBUG=tlsmlkem=0` で既定から外されていれば、起動時に警告する |
 | 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（耐量子か）・暗号スイート・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
-| 受け付ける方式を狭める | mtls-ca の `algorithms` で、発行する証明書の鍵の種類（`cert_keys`）と ACME のアカウント鍵の署名方式（`account_algorithms`）を狭められる（既定は狭めない。設定では広げられない）。止める前に `mtls-ca inventory` で影響を受けるアカウント・証明書を一覧し、mtls-agent の `key_type`・`account_key_type` を先に移す（アカウント鍵を入れ替えると古いアカウントは無効化する。残ったものは `mtls-ca deactivate-account` で無効化する）（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)） |
+| 受け付ける方式を狭める | mtls-ca の `algorithms` で、発行する証明書の鍵の種類（`cert_keys`）と ACME のアカウント鍵の署名方式（`account_algorithms`）、連携先のルート CA の鍵の種類（`partner_root_keys`）を狭められる（既定は狭めない。設定では広げられない）。止める前に `mtls-ca inventory` で影響を受けるアカウント・証明書を一覧し、mtls-agent の `key_type`・`account_key_type` を先に移す（アカウント鍵を入れ替えると古いアカウントは無効化する。残ったものは `mtls-ca deactivate-account` で無効化する）（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)）。連携版の署名の方式は鍵で決まる: ルート CA の入れ替えの予告は連携先の古いルートの鍵で署名するので `partner_root_keys` で狭まり、トラストバンドルは自分の中間 CA の鍵で署名する（各サーバは自分のルート CA につながる中間 CA の署名だけを受け付ける） |
 | 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 2 分 |
 
 ### CNSA 2.0 との対応
@@ -106,7 +106,7 @@ NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価�
 
 | 勧告 | mtls_manager でできること |
 | --- | --- |
-| 棚卸し | `mtls-agent check`（各サーバの証明書の鍵の種類・署名方式）・`mtls-ca inventory`（アカウントごと・証明書ごとの方式と、方式を止めたときに影響を受けるもの）、管理画面の概要（CA の方式と、鍵の種類ごとの証明書の枚数）、`mtls.LogConnection`（接続ごとの TLS の版・鍵交換・暗号スイート・相手の鍵）。`post_quantum_key_exchange=false` の相手が、まだ従来の鍵交換でつないでいる相手 |
+| 棚卸し | `mtls-agent check`（各サーバの証明書の鍵の種類・署名方式）・`mtls-ca inventory`（アカウントごと・証明書ごと・連携先ごとの方式と、方式を止めたときに影響を受けるもの）、管理画面の概要（CA の方式と、鍵の種類ごとの証明書の枚数）、`mtls.LogConnection`（接続ごとの TLS の版・鍵交換・暗号スイート・相手の鍵）。`post_quantum_key_exchange=false` の相手が、まだ従来の鍵交換でつないでいる相手 |
 | 優先順位 | 先に鍵交換を耐量子にする（通信を保存しておき後で解読する攻撃は、今の通信が対象になるため）。署名は、破られる前に入れ替えれば足りる |
 | 移行 | 鍵交換は `default` → `hybrid` → `cnsa2` の順に段階的に狭める（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。署名はルート CA の入れ替えの手順で ML-DSA へ移る（[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)）。移り終えた方式は、CA の `algorithms` で受け付けないようにする（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)） |
 | クリプト・アジリティ | 上の「いまできること」（末端の証明書は既定 24 時間、通信を止めないルート CA の入れ替え） |
@@ -121,7 +121,6 @@ NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価�
 
 | 項目 | 予定 |
 | --- | --- |
-| 連携版で受け付ける方式（連携先のルート CA の鍵の種類、トラストバンドル・予告の署名方式）を設定で狭める | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
 | `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | 耐量子の署名（ML-DSA）の残り: JWS（ACME のアカウント鍵、連携版のトラストバンドル・予告の署名。go-jose の対応待ち）、管理画面をブラウザで使えるようにする | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | 中間 CA の鍵の HSM / KMS 対応、ライブラリでの失効の確認 | [#20](https://github.com/nobumin/mtls_manager/issues/20) |

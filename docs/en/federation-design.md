@@ -205,7 +205,7 @@ are **never used to choose whom to compare fingerprints with** (7-3).
 Import the partner's file in the admin UI (an admin in `admin.operators`) or with `mtlsctl federation import`.
 At this point it is **pending approval** and not part of the trust bundle. On import, mtls-ca checks that:
 
-- the certificate is a valid root CA (self-signed, CA:TRUE, within validity, acceptable key type and size)
+- the certificate is a valid root CA (self-signed, CA:TRUE, within validity, acceptable key type and size). If the CA narrows key types with `algorithms.partner_root_keys`, the key type is in that list (partners outside it are left out of the trust bundle even if approved; for a root CA rotation announcement, both the signing old root and the new root must be in it)
 - `root_sha256` matches the certificate
 - the declared scope satisfies 6-3
 

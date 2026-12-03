@@ -411,6 +411,7 @@ Nothing is narrowed by default. The configuration can only narrow (accepting mor
 | --- | --- | --- |
 | `algorithms.cert_keys` | Key types of issued certificates (same notation as `key_type`) | mtls-agent with another `key_type` is rejected at its next renewal (`badPublicKey`). Current certificates stay usable until they expire |
 | `algorithms.account_algorithms` | Signature algorithms of ACME account keys (`ES256` / `ES384` / `RS256` / `EdDSA`) | mtls-agent with another account key has every request rejected (`badSignatureAlgorithm`, existing accounts included) |
+| `algorithms.partner_root_keys` | Key types of partners' root CAs (federation) | Partners whose current root has another key type are left out of the trust bundle and servers stop trusting them (approved partners included). If only the next root does, only the next root is left out. Importing their federation record or announcement and approving the next root are also rejected |
 
 Stopping the wrong algorithm leaves many servers unable to renew, and communication stops when the end-entity certificates (24 hours by default) expire. Proceed in this order.
 
@@ -418,11 +419,11 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
 
    ```sh
    sudo systemctl stop mtls-ca
-   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -affected
+   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -partner-root-keys ecdsa-p384 -affected
    sudo systemctl start mtls-ca
    ```
 
-   The valid accounts and certificates that would be rejected (`STATUS` is `rejected`) are listed, with the counts on the last line.
+   The valid accounts and certificates (and partners, when using federation) that would be rejected (`STATUS` is `rejected`) are listed, with the counts on the last line.
    Accounts with `VALID_CERTS` 0 are most likely unused old accounts.
 2. **Move the affected servers' mtls-agent first.**
    - Certificate keys: set `key_type` to a remaining algorithm and run `sudo systemctl reload mtls-agent` (it switches at the next renewal; run `mtls-agent renew -force` to switch now).
@@ -431,6 +432,7 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
      After the replacement, the old account is deactivated with the old key (this is why the replacement is done while the CA still accepts the old algorithm).
      If it cannot be deactivated, the old key is kept next to `account_key` as `.old` and a warning is logged (it is tried again at the next connection to the CA).
    - For ACME clients other than mtls-agent (lego, certbot, etc.), change the key type in their own configuration and register again.
+   - Partners' root CAs: ask the partner to rotate its root CA ([Follow a partner's root CA rotation](#7-follow-a-partners-root-ca-rotation)). Import the announcement, approve the next root and retire the old root.
 3. **Confirm that every server has switched.** Check the `Account key:` line (and the certificate key type) of `mtls-agent check` on each server.
    Then repeat step 1 and **confirm the impact is 0** (deactivated accounts are not listed).
    If the remaining accounts are old accounts of servers that have already switched (deactivation failed) or accounts no longer in use, the CA administrator deactivates them.
@@ -442,7 +444,7 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
    ```
 
    Remove the key of the deactivated old account (`.old` next to `account_key`) on that server (mtls-agent removes it itself while the CA still accepts the old algorithm).
-4. **Set `algorithms` on mtls-ca and restart it** (the startup log shows `cert_keys` and `account_algorithms`). If something goes wrong, revert the setting and restart.
+4. **Set `algorithms` on mtls-ca and restart it** (the startup log shows `cert_keys`, `account_algorithms` and `partner_root_keys`). If something goes wrong, revert the setting and restart.
 
 If you narrow without deactivating the old accounts, the old keys become usable again when the setting is reverted. Clean them up in step 3 before narrowing.
 

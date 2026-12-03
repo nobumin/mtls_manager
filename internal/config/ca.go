@@ -105,6 +105,10 @@ type CAAlgorithms struct {
 	// AccountAlgorithms は ACME のアカウント鍵の署名方式（ES256 / ES384 / RS256 / EdDSA）。これ以外で署名した要求は、
 	// 既存のアカウントのものも拒否する。
 	AccountAlgorithms []string `yaml:"account_algorithms"`
+	// PartnerRootKeys は連携先のルート CA の鍵の種類（cert_keys と同じ表記）。これ以外の連携先は、取り込み・予告の取り込みを拒否し、
+	// トラストバンドルに入れない（すでに承認した連携先も、各サーバが信頼しなくなる）。予告の署名は連携先の古いルートの鍵で行うので、
+	// その方式もこれで狭まる。
+	PartnerRootKeys []string `yaml:"partner_root_keys"`
 }
 
 // CACert は発行する証明書の条件。
@@ -199,6 +203,9 @@ func (c *CA) Complete() error {
 		return err
 	}
 	if err := pki.ValidateSubset("algorithms.account_algorithms", c.Algorithms.AccountAlgorithms, pki.AccountAlgorithms); err != nil {
+		return err
+	}
+	if err := pki.ValidateSubset("algorithms.partner_root_keys", c.Algorithms.PartnerRootKeys, pki.KeyTypes); err != nil {
 		return err
 	}
 

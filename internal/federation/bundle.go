@@ -91,7 +91,16 @@ type VerifyOptions struct {
 	// SignerConstraints は署名者（中間 CA）の名前制約が一致すべき値（自分の中間 CA の名前制約）。
 	// 同じルートの下の、別の範囲の中間 CA が署名したバンドルを受け入れないため。
 	SignerConstraints []string
-	Now               time.Time
+	// RootKeys は受け付ける連携先のルート CA の鍵の種類（CA の algorithms.partner_root_keys）。空なら狭めない。
+	// CA がバンドルを作るときに使う（各サーバはバンドルを作った CA の判断に従うので、空のまま検証する）。
+	RootKeys []string
+	Now      time.Time
+}
+
+// CheckRootKey は連携先のルート CA の鍵の種類が、allowed（CA の algorithms.partner_root_keys）に含まれるかを確かめる。
+// allowed が空なら狭めない。連携情報・予告の取り込みと、トラストバンドルを作るときに使う。
+func CheckRootKey(root *x509.Certificate, allowed []string) error {
+	return pki.CheckAllowedKey(root.PublicKey, allowed, "algorithms.partner_root_keys")
 }
 
 // signingAlgs はバンドルの署名に使ってよいアルゴリズム。
@@ -234,6 +243,9 @@ func checkPartner(p BundlePartner, o VerifyOptions, accepted [][]string) (Truste
 	if !FingerprintEqual(p.RootSHA256, Fingerprint(root)) {
 		return TrustedPartner{}, i18n.T("指紋がルート CA の証明書と一致しない", "the fingerprint does not match the root CA certificate")
 	}
+	if err := CheckRootKey(root, o.RootKeys); err != nil {
+		return TrustedPartner{}, err.Error()
+	}
 	for _, own := range o.OwnRoots {
 		if own.Equal(root) {
 			return TrustedPartner{}, i18n.T("自分のルート CA と同じ", "same as your own root CA")
@@ -263,6 +275,9 @@ func checkPartner(p BundlePartner, o VerifyOptions, accepted [][]string) (Truste
 		if !FingerprintEqual(p.NextRootSHA256, Fingerprint(next)) {
 			return TrustedPartner{}, i18n.T("次のルートの指紋が証明書と一致しない", "the next root fingerprint does not match the certificate")
 		}
+		if err := CheckRootKey(next, o.RootKeys); err != nil {
+			return TrustedPartner{}, i18n.T("次のルート: ", "next root: ") + err.Error()
+		}
 		for _, own := range o.OwnRoots {
 			if own.Equal(next) {
 				return TrustedPartner{}, i18n.T("次のルートが自分のルート CA と同じ", "the next root is the same as your own root CA")
@@ -282,6 +297,7 @@ type Builder struct {
 	ownRoots []*x509.Certificate
 	ownScope []string
 	validity time.Duration
+	rootKeys []string
 	log      *slog.Logger
 
 	mu         sync.Mutex
@@ -293,8 +309,9 @@ type Builder struct {
 }
 
 // NewBuilder は Builder を作る。エポックは起動ごとに変わる（バックアップからの復旧で連番が戻っても、
-// 各サーバは発行時刻の新しさで受け入れられる。設計 8-1）。
-func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoots []*x509.Certificate, validity time.Duration, log *slog.Logger) (*Builder, error) {
+// 各サーバは発行時刻の新しさで受け入れられる。設計 8-1）。rootKeys は受け付ける連携先のルート CA の鍵の種類
+// （CA の algorithms.partner_root_keys。空なら狭めない）で、これ以外の連携先はバンドルに入れない。
+func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoots []*x509.Certificate, validity time.Duration, rootKeys []string, log *slog.Logger) (*Builder, error) {
 	if validity == 0 {
 		validity = DefaultBundleValidity
 	}
@@ -328,7 +345,7 @@ func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoo
 	}
 	return &Builder{
 		store: store, inter: inter, key: key, ownRoots: ownRoots, ownScope: ownScope,
-		validity: validity, log: log, epoch: hex.EncodeToString(e),
+		validity: validity, rootKeys: rootKeys, log: log, epoch: hex.EncodeToString(e),
 	}, nil
 }
 
@@ -364,9 +381,14 @@ func (b *Builder) Current(now time.Time) (string, string, error) {
 		}
 		bp := BundlePartner{ID: p.ID, RootCert: p.RootCert, RootSHA256: p.RootSHA256, Domains: p.Domains, Expires: p.Expires}
 		if p.NextState == NextActive {
-			bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			// 次のルートだけが受け付けない鍵の種類なら、次のルートだけを外す（今のルートで通信を続ける）。
+			if err := checkNextRootKey(p.NextRootCert, b.rootKeys); err != nil {
+				b.log.Warn(i18n.T("連携先の次のルートをトラストバンドルに入れない", "not including a partner's next root in the trust bundle"), "category", "audit", "partner", p.ID, "reason", err.Error())
+			} else {
+				bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			}
 		}
-		if _, reason := checkPartner(bp, VerifyOptions{OwnRoots: b.ownRoots, OwnScope: b.ownScope, Now: now}, accepted); reason != "" {
+		if _, reason := checkPartner(bp, VerifyOptions{OwnRoots: b.ownRoots, OwnScope: b.ownScope, RootKeys: b.rootKeys, Now: now}, accepted); reason != "" {
 			b.log.Warn(i18n.T("連携先をトラストバンドルに入れない", "not including a partner in the trust bundle"), "category", "audit", "partner", p.ID, "reason", reason)
 			continue
 		}
@@ -399,3 +421,6 @@ func DummyRootPEM() ([]byte, error) {
 	}
 	return pki.EncodeCertsPEM(root), nil
 }
+
+// RootKeys は受け付ける連携先のルート CA の鍵の種類（空なら狭めない）を返す。
+func (b *Builder) RootKeys() []string { return slices.Clone(b.rootKeys) }

@@ -51,10 +51,10 @@ func TestRootRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err == nil {
+	if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err == nil {
 		t.Error("予告の前に次のルートを承認できた")
 	}
-	if err := f.ImportAnnouncement("b-corp", compact, own, federation.ByCLI("carol"), now); err != nil {
+	if err := f.ImportAnnouncement("b-corp", compact, own, nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	p := f.Find("b-corp")
@@ -66,14 +66,14 @@ func TestRootRotation(t *testing.T) {
 	if v := buildAndVerify(t, f, a1); len(v.Partners[0].Roots) != 1 {
 		t.Errorf("承認待ちの次のルートがバンドルに入った: %d", len(v.Partners[0].Roots))
 	}
-	if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err != nil {
+	if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	v := buildAndVerify(t, f, a1)
 	if roots := v.Partners[0].Roots; len(roots) != 2 || !roots[0].Equal(oldB.Root) || !roots[1].Equal(newB.Root) {
 		t.Fatalf("新旧の両方のルートがバンドルに入っていない: %d", len(roots))
 	}
-	if err := f.RetireRoot("b-corp", federation.ByCLI("carol"), now); err != nil {
+	if err := f.RetireRoot("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	p = f.Find("b-corp")
@@ -111,19 +111,19 @@ func TestAnnouncementRejected(t *testing.T) {
 	}
 	for name, c := range cases {
 		f := activePartner(t, oldB.Root)
-		if err := f.ImportAnnouncement("b-corp", c, own, federation.ByCLI("carol"), now); err == nil {
+		if err := f.ImportAnnouncement("b-corp", c, own, nil, federation.ByCLI("carol"), now); err == nil {
 			t.Errorf("%s: 取り込めた", name)
 		}
 	}
 	// 停止中の連携先には使えない（初回と同じ連携をやり直す）。
 	f := activePartner(t, oldB.Root)
 	_ = f.Suspend("b-corp", federation.ByCLI("carol"), "", now)
-	if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, federation.ByCLI("carol"), now); err == nil {
+	if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, nil, federation.ByCLI("carol"), now); err == nil {
 		t.Error("停止中の連携先に予告を取り込めた")
 	}
 	// 申請し直すと、次のルートは消える（照合し直す）。
 	f = activePartner(t, oldB.Root)
-	if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, federation.ByCLI("carol"), now); err != nil {
+	if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	_ = f.Suspend("b-corp", federation.ByCLI("carol"), "", now)
@@ -137,11 +137,11 @@ func TestAnnouncementRejected(t *testing.T) {
 	// 次のルートがすでにある（承認待ち・承認済み）ときは、別の予告で黙って置き換えない。
 	for _, approve := range []bool{false, true} {
 		f = activePartner(t, oldB.Root)
-		if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, federation.ByCLI("carol"), now); err != nil {
+		if err := f.ImportAnnouncement("b-corp", sign(oldB.Root, oldKey, []string{domainB}, now), own, nil, federation.ByCLI("carol"), now); err != nil {
 			t.Fatal(err)
 		}
 		if approve {
-			if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err != nil {
+			if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -155,7 +155,7 @@ func TestAnnouncementRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.ImportAnnouncement("b-corp", c, own, federation.ByCLI("carol"), now); err == nil || !strings.Contains(err.Error(), "cancel-next") {
+		if err := f.ImportAnnouncement("b-corp", c, own, nil, federation.ByCLI("carol"), now); err == nil || !strings.Contains(err.Error(), "cancel-next") {
 			t.Errorf("次のルート（%s）があるのに別の予告を取り込めた: %v", state, err)
 		}
 		if p := f.Find("b-corp"); p.NextState != state || !federation.FingerprintEqual(p.NextRootSHA256, federation.Fingerprint(newB.Root)) {
@@ -165,7 +165,7 @@ func TestAnnouncementRejected(t *testing.T) {
 		if err := f.CancelNext("b-corp", federation.ByCLI("carol"), now); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.ImportAnnouncement("b-corp", c, own, federation.ByCLI("carol"), now); err != nil {
+		if err := f.ImportAnnouncement("b-corp", c, own, nil, federation.ByCLI("carol"), now); err != nil {
 			t.Errorf("取り消した後に取り込めない: %v", err)
 		}
 	}
@@ -179,10 +179,10 @@ func TestAnnouncementRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ImportAnnouncement("b-corp", c, own, federation.ByCLI("carol"), now); err == nil {
+	if err := f.ImportAnnouncement("b-corp", c, own, nil, federation.ByCLI("carol"), now); err == nil {
 		t.Error("新しいルートが自分のルート CA と同じ予告を取り込めた")
 	}
-	if err := f.ImportAnnouncement("b-corp", c, nil, federation.ByCLI("carol"), now); err == nil {
+	if err := f.ImportAnnouncement("b-corp", c, nil, nil, federation.ByCLI("carol"), now); err == nil {
 		t.Error("自分のルート CA なしで予告を取り込めた")
 	}
 	// 予告そのものの改ざん。
@@ -210,7 +210,7 @@ func buildAndVerify(t *testing.T, f *federation.File, a *pki.Issuer) *federation
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := federation.NewBuilder(st, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	b, err := federation.NewBuilder(st, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

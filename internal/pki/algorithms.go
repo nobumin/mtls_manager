@@ -46,7 +46,8 @@ func AccountAlgorithmOf(pub crypto.PublicKey) string {
 
 // CheckAllowedKey は、CheckPublicKey に加えて、鍵の種類（KeyTypeOf の表記）が allowed に含まれるかを確かめる。
 // allowed が空なら狭めない（CheckPublicKey だけ）。RSA は KeyTypes の長さ（2048 / 3072 / 4096）と一致するものだけが含まれ得る。
-func CheckAllowedKey(pub crypto.PublicKey, allowed []string) error {
+// setting は狭めている設定の項目名（エラーの表示用。"algorithms.cert_keys" など）。
+func CheckAllowedKey(pub crypto.PublicKey, allowed []string, setting string) error {
 	if err := CheckPublicKey(pub); err != nil {
 		return err
 	}
@@ -54,7 +55,7 @@ func CheckAllowedKey(pub crypto.PublicKey, allowed []string) error {
 		return nil
 	}
 	if t := KeyTypeOf(pub); !slices.Contains(allowed, t) {
-		return fmt.Errorf(i18n.T("鍵の種類 %s は、この CA の設定（algorithms.cert_keys: %v）で受け付けていない", "key type %s is not accepted by this CA's configuration (algorithms.cert_keys: %v)"), t, allowed)
+		return fmt.Errorf(i18n.T("鍵の種類 %s は、この CA の設定（%s: %v）で受け付けていない", "key type %s is not accepted by this CA's configuration (%s: %v)"), t, setting, allowed)
 	}
 	return nil
 }

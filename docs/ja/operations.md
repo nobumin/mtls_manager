@@ -411,6 +411,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 | --- | --- | --- |
 | `algorithms.cert_keys` | 発行する証明書の鍵の種類（`key_type` と同じ表記） | それ以外の `key_type` の mtls-agent は、次の更新で拒否される（`badPublicKey`）。今の証明書は期限まで使える |
 | `algorithms.account_algorithms` | ACME のアカウント鍵の署名方式（`ES256` / `ES384` / `RS256` / `EdDSA`） | それ以外のアカウント鍵の mtls-agent は、すべての要求が拒否される（`badSignatureAlgorithm`。既存のアカウントも） |
+| `algorithms.partner_root_keys` | 連携先のルート CA の鍵の種類（連携版） | 今のルートがそれ以外の連携先はトラストバンドルから外れ、各サーバが信頼しなくなる（承認済みの連携先も）。次のルートだけがそれ以外なら、次のルートだけを外す。連携情報・予告の取り込みと、次のルートの承認も拒否される |
 
 止める方式を間違えると、多くのサーバが更新できなくなり、末端の証明書（既定 24 時間）が切れて通信が止まります。次の順に進めてください。
 
@@ -418,11 +419,11 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 
    ```sh
    sudo systemctl stop mtls-ca
-   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -affected
+   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -partner-root-keys ecdsa-p384 -affected
    sudo systemctl start mtls-ca
    ```
 
-   有効なアカウントと証明書のうち、拒否されるもの（`STATUS` が `拒否される`）が出ます。最後の行に件数が出ます。
+   有効なアカウントと証明書、連携版を使っていれば連携先のうち、拒否されるもの（`STATUS` が `拒否される`）が出ます。最後の行に件数が出ます。
    `VALID_CERTS` が 0 のアカウントは、使われていない古いアカウントの可能性が高いです。
 2. **影響を受けるサーバの mtls-agent を先に移す。**
    - 証明書の鍵: `key_type` を残す方式にして `sudo systemctl reload mtls-agent`（次の更新で入れ替わる。すぐ入れ替えるなら `mtls-agent renew -force`）。
@@ -431,6 +432,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
      置き換えた後、古い鍵で古いアカウントを無効化します（CA がまだ古い方式を受け付けているうちに入れ替えるのは、このためです）。
      無効化できなければ、古い鍵を `account_key` の隣の `.old` に残し、警告を出します（次に CA へつなぐときにまた試します）。
    - mtls-agent 以外の ACME クライアント（lego・certbot など）は、それぞれの設定で鍵の種類を変え、登録し直します。
+   - 連携先のルート CA: 連携先にルート CA の入れ替えを頼みます（[連携先のルート CA の入れ替えに追従する](#7-連携先のルート-ca-の入れ替えに追従する)）。予告を取り込んで次のルートを承認し、古いルートを外すまで済ませます。
 3. **全サーバの入れ替えが済んだことを確かめます。** 各サーバの `mtls-agent check` で、`アカウント鍵:` の行（と証明書の鍵の種類）を確かめます。
    そのうえで、もう一度 1. を行い、**影響が 0 件**になったことを確かめます（無効化したアカウントは一覧に出ません）。
    残っているアカウントが入れ替え済みのサーバの古いアカウント（無効化に失敗したもの）や、もう使わないアカウントなら、CA の管理者が無効化します。
@@ -442,7 +444,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
    ```
 
    無効化した古いアカウントの鍵（`account_key` の隣の `.old`）は、そのサーバで消します（CA が古い方式を受け付けていれば、mtls-agent が自分で消します）。
-4. **mtls-ca の `algorithms` を設定して再起動**します（起動時のログに `cert_keys`・`account_algorithms` が出ます）。問題があれば、設定を戻して再起動すれば元に戻ります。
+4. **mtls-ca の `algorithms` を設定して再起動**します（起動時のログに `cert_keys`・`account_algorithms`・`partner_root_keys` が出ます）。問題があれば、設定を戻して再起動すれば元に戻ります。
 
 古いアカウントを無効化しないまま狭めると、設定を戻したときに古い鍵が再び使えるようになります。狭める前に 3. で整理してください。
 

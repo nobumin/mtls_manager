@@ -19,6 +19,7 @@ func TestAlgorithmsSetting(t *testing.T) {
 		{},
 		{CertKeys: []string{pki.KeyECDSAP384, pki.KeyMLDSA87}, AccountAlgorithms: []string{pki.AccountES384}},
 		{CertKeys: pki.KeyTypes, AccountAlgorithms: pki.AccountAlgorithms},
+		{PartnerRootKeys: []string{pki.KeyECDSAP384}},
 	} {
 		if err := ca(a).Complete(); err != nil {
 			t.Errorf("%+v: %v", a, err)
@@ -32,6 +33,7 @@ func TestAlgorithmsSetting(t *testing.T) {
 		{CAAlgorithms{CertKeys: []string{pki.KeyECDSAP384, pki.KeyECDSAP384}}, "algorithms.cert_keys"},
 		{CAAlgorithms{AccountAlgorithms: []string{"HS256"}}, "algorithms.account_algorithms"},
 		{CAAlgorithms{AccountAlgorithms: []string{"es384"}}, "algorithms.account_algorithms"},
+		{CAAlgorithms{PartnerRootKeys: []string{"ed448"}}, "algorithms.partner_root_keys"},
 	} {
 		if err := ca(tc.a).Complete(); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: %v（%s のエラーのはず）", tc.a, err, tc.want)

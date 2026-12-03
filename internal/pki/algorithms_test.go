@@ -9,13 +9,13 @@ import (
 func TestCheckAllowedKey(t *testing.T) {
 	p256, _ := GenerateKey(KeyECDSAP256)
 	p384, _ := GenerateKey(KeyECDSAP384)
-	if err := CheckAllowedKey(p256.Public(), nil); err != nil {
+	if err := CheckAllowedKey(p256.Public(), nil, "algorithms.cert_keys"); err != nil {
 		t.Errorf("狭めていないのに拒否した: %v", err)
 	}
-	if err := CheckAllowedKey(p384.Public(), []string{KeyECDSAP384}); err != nil {
+	if err := CheckAllowedKey(p384.Public(), []string{KeyECDSAP384}, "algorithms.cert_keys"); err != nil {
 		t.Errorf("許した種類を拒否した: %v", err)
 	}
-	if err := CheckAllowedKey(p256.Public(), []string{KeyECDSAP384}); err == nil || !strings.Contains(err.Error(), KeyECDSAP256) {
+	if err := CheckAllowedKey(p256.Public(), []string{KeyECDSAP384}, "algorithms.cert_keys"); err == nil || !strings.Contains(err.Error(), KeyECDSAP256) {
 		t.Errorf("許していない種類を受け入れた: %v", err)
 	}
 }
