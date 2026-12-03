@@ -404,3 +404,16 @@ func TestApproveRequiresSameChannel(t *testing.T) {
 		t.Fatalf("画面どうしで承認できない: %v", err)
 	}
 }
+
+// 連携版の署名（JWS）は、まだ ML-DSA に対応していない。ML-DSA の中間 CA では、CA の起動の時点で理由を示して止める。
+func TestBuilderRejectsMLDSAIntermediate(t *testing.T) {
+	a, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyMLDSA87, pki.KeyMLDSA65, domainA)
+	store, err := federation.NewStore(filepath.Join(t.TempDir(), "federation.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	if err == nil || !strings.Contains(err.Error(), "ML-DSA") {
+		t.Fatalf("ML-DSA の中間 CA を受け入れた: %v", err)
+	}
+}

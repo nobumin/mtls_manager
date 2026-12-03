@@ -19,7 +19,13 @@ type files struct{ cert, key, ca string }
 
 func writeLeaf(t *testing.T, iss *pki.Issuer, dir, name string) files {
 	t.Helper()
-	key, err := pki.GenerateKey(pki.KeyECDSAP256)
+	return writeLeafWithKey(t, iss, dir, name, pki.KeyECDSAP256)
+}
+
+// writeLeafWithKey は、指定の種類の鍵で末端の証明書を作る。
+func writeLeafWithKey(t *testing.T, iss *pki.Issuer, dir, name, keyType string) files {
+	t.Helper()
+	key, err := pki.GenerateKey(keyType)
 	if err != nil {
 		t.Fatal(err)
 	}

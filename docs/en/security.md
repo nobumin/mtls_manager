@@ -66,10 +66,11 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Mechanism | How it helps replace algorithms |
 | --- | --- |
 | End-entity certificates last 24 hours by default | Change mtls-agent's `key_type`, and every server switches key types at its next renewal (within a day by default) |
-| Key types are defined in one place | `internal/pki/keys.go`. Root CA, intermediate CA (`mtlsctl -key-type`) and end entity (`key_type`) choose from the same 6 types (ECDSA P-256 / P-384, RSA 2048 / 3072 / 4096, Ed25519) |
+| Key types are defined in one place | `internal/pki/keys.go`. Root CA, intermediate CA (`mtlsctl -key-type`) and end entity (`key_type`) choose from the same 9 types (ECDSA P-256 / P-384, RSA 2048 / 3072 / 4096, Ed25519, ML-DSA-44 / 65 / 87) |
 | Rotating the intermediate CA | With the same root CA, switch without touching any server ([operations guide](operations.md#rotating-the-intermediate-ca-before-it-expires)) |
 | Rotating the root CA | Trust the old and new roots side by side, switch, then remove the old one. Communication does not stop. On each server you only replace `ca_root` and run `systemctl reload mtls-agent`; neither mtls-agent nor the applications (`mtls` library) need a restart (only when an algorithm is broken, restart the applications at the end to drop established connections; [operations guide](operations.md#rotating-the-root-ca)) |
 | Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
+| Post-quantum signatures (ML-DSA) | Root CA, intermediate CA and end-entity keys can use ML-DSA (FIPS 204), and you can move to it without stopping communication using the root CA rotation procedure ([operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)). Works with Go applications and with nginx / curl on OpenSSL 3.5 or later. Not yet available for the admin UI (browsers), federation signatures, and ACME account keys |
 | Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange |
 | Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
 | Rotating when an algorithm is broken | A procedure to move to a root CA with a different algorithm without stopping communication ([operations guide](operations.md#when-an-algorithm-is-broken)). It can be drilled with the playground's `rotate-root.sh` (about two minutes for two servers and the administrator) |
@@ -86,7 +87,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | --- | --- |
 | Narrowing accepted algorithms by configuration (e.g. stop RSA), requiring hybrid key exchange | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
 | Distributing `ca_root` to servers signed (less manual work for root CA rotation) | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
-| Post-quantum signatures (ML-DSA). Go 1.27 already supports them for certificates and TLS; proceed while checking support in JWS (go-jose), lego and nginx / OpenSSL | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
+| Remaining work for post-quantum signatures (ML-DSA): JWS (ACME account keys, federation trust bundle and announcement signatures; waiting for go-jose), making the admin UI usable from browsers | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | HSM / KMS for the intermediate CA key, revocation checks in the library | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 
 ## Implementation choices

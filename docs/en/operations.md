@@ -134,7 +134,7 @@ Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key
 
 | | Key leak | Algorithm broken |
 | --- | --- | --- |
-| New root CA and intermediate CA | Same algorithm is fine | Use **a different algorithm** (`mtlsctl -key-type`; e.g. RSA if ECDSA is broken). Avoid algorithms based on the same mathematics (ECDSA and Ed25519 are both elliptic-curve based) |
+| New root CA and intermediate CA | Same algorithm is fine | Use **a different algorithm** (`mtlsctl -key-type`; e.g. RSA if ECDSA is broken). Avoid algorithms based on the same mathematics (ECDSA and Ed25519 are both elliptic-curve based). If the cause is quantum computing, use ML-DSA ([next section](#moving-to-post-quantum-signatures-ml-dsa)) |
 | Server and administrator keys (`key_type`) | No change needed | Change to a different algorithm (servers before step 4; the administrator when re-obtaining right after step 3). Certificates are public, so if the algorithm is broken badly enough that private keys can be derived from public keys, an attacker can pair a certificate that still has an old-algorithm key with its private key and impersonate its owner. Do not forget the administrators (especially `admin.operators`) |
 | Renewal in step 4 | Waiting is fine | **Do not wait**; renew every server now (`systemctl reload mtls-agent`) |
 | Federation announcement | Cannot be used | Cannot be used (signatures by the old root can be forged too). Ask each partner to suspend and redo the first federation (comparison and two-person approval) with the new root CA |
@@ -147,6 +147,35 @@ Follow [Rotating the root CA](#rotating-the-root-ca). The differences from a key
   With many servers, distribute `ca_root` with configuration management (Ansible etc.) so `systemctl reload mtls-agent` can run on all servers at once.
 - Algorithm replacement is a rare event, so we recommend drilling the procedure with the playground's `./rotate-root.sh`.
 
+
+## Moving to post-quantum signatures (ML-DSA)
+
+If classical signatures (RSA, ECDSA, Ed25519) are broken by quantum computers or new attacks, certificates can be forged.
+The post-quantum signature **ML-DSA** (FIPS 204) is available as the key types `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` for the root and intermediate CAs (`-key-type` of `mtlsctl`) and for each server (`key_type`).
+A larger number means stronger keys and larger certificates. The US CNSA 2.0 requires `ml-dsa-87`.
+
+### Check before moving
+
+| Peer / feature | ML-DSA certificates |
+| --- | --- |
+| Go applications (`mtls` library), mtls-agent, mtls-ca | Supported (Go 1.27) |
+| nginx, curl and other OpenSSL-based software | Supported with **OpenSSL 3.5 or later** (verified with the Debian trixie builds of nginx 1.29 and curl 8.14, OpenSSL 3.5.5). Not supported with OpenSSL 3.0 (Debian bookworm, Ubuntu 24.04, etc.) |
+| Admin UI (browser) | The admin UI's server certificate is signed by the intermediate CA, so once the intermediate CA uses ML-DSA, browsers without ML-DSA support cannot open the admin UI. The same applies to the administrator certificate (`admin.p12`) |
+| Federation | **Not supported yet**. Signatures (JWS) on trust bundles and root CA rotation announcements do not support ML-DSA. An mtls-ca with federation enabled does not start if its intermediate CA uses ML-DSA |
+| ACME account keys | Stay ECDSA (JWS does not support ML-DSA). Forging an account key only allows issuance requests, limited to the names allowed by the EAB key, and the public key is only sent to the CA |
+
+- Size: a certificate is about 7 KB (under 1 KB with ECDSA), and a handshake exchanges 10 KB or more of extra data.
+- What prevents forgery is the **signature of the CAs (root and intermediate)**. Switching only end-entity certificates to ML-DSA does not prevent forgery once the classical algorithm of the CAs is broken. ML-DSA end-entity keys prevent impersonation by deriving the private key from the public key. Switch both to ML-DSA.
+
+### Procedure
+
+Follow [Rotating the root CA](#rotating-the-root-ca) with these differences:
+
+1. In step 1, create the root CA with `-key-type ml-dsa-87` and the intermediate CA with `-key-type ml-dsa-65` (`ml-dsa-87` to match CNSA 2.0).
+2. In step 4, set `key_type` of every server to `ml-dsa-65` (or `ml-dsa-87`), then run `sudo systemctl reload mtls-agent`.
+3. Once the intermediate CA is switched in step 3, browsers cannot open the admin UI (until they support ML-DSA). If you keep using the admin UI from a browser, check that your browser supports ML-DSA before step 3.
+
+Check the algorithms afterwards with the "Algorithms:" section of `mtls-agent check` and the admin UI overview ([Checking the algorithms in use](#checking-the-algorithms-in-use)).
 
 ## Federating with another organization
 

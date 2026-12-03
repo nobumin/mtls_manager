@@ -107,7 +107,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
 | `eab.kid` | | `mtlsctl eab create` が表示する kid。初回の登録にだけ使う |
 | `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要 |
 | `names` | （必須） | 証明書に載せる名前（FQDN）。EAB 鍵で許可された名前であること |
-| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` |
+| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87`（耐量子の署名。相手に OpenSSL 3.5 以降が要る。[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)） |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`、tls-alpn-01: `":443"` | 所有確認の間だけ開くアドレス |
 | `challenge.webroot` | | 指定すると http-01 で待ち受けず、既存の Web サーバの公開ディレクトリに応答ファイルを置く |

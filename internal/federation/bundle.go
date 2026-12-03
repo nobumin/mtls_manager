@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -111,6 +112,10 @@ func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
 		return jose.RS256, nil
 	case ed25519.PublicKey:
 		return jose.EdDSA, nil
+	}
+	if _, ok := key.Public().(*mldsa.PublicKey); ok {
+		// JWS（go-jose）が ML-DSA に対応するまでは署名できない（#19）。
+		return "", errors.New(i18n.T("連携版の署名（トラストバンドル・ルート CA の入れ替えの予告）は、まだ ML-DSA の鍵に対応していない（JWS のライブラリの対応待ち）。連携版を使う間は、中間 CA・ルート CA に従来の方式の鍵を使う", "federation signatures (trust bundles and root CA rotation announcements) do not support ML-DSA keys yet (waiting for the JWS library); use a classical key for the intermediate and root CAs while using federation"))
 	}
 	return "", errors.New(i18n.T("中間 CA の鍵の種類に対応していない", "unsupported intermediate CA key type"))
 }
@@ -289,6 +294,10 @@ func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoo
 	}
 	if validity < MinBundleValidity || validity > MaxBundleValidity {
 		return nil, fmt.Errorf(i18n.T("トラストバンドルの有効期限は %s〜%s", "the trust bundle validity must be %s to %s"), MinBundleValidity, MaxBundleValidity)
+	}
+	// 署名できない鍵なら、起動の時点で止める（最初のバンドルを作るときまで気づけないため）。
+	if _, err := algFor(key); err != nil {
+		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()

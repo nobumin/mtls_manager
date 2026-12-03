@@ -327,3 +327,35 @@ func TestStatePathPerAccountKey(t *testing.T) {
 		t.Fatalf("statePath = %s", got)
 	}
 }
+
+// 耐量子の署名（ML-DSA）: ML-DSA のルート CA・中間 CA の CA から、key_type に ML-DSA を指定して ACME で取得できる。
+func TestObtainMLDSA(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	iss, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyMLDSA87, pki.KeyMLDSA65, testca.Domain)
+	ca := testca.StartWithIssuer(t, iss, nil)
+	kid, _, hmacB64 := ca.AddEAB(t, web1)
+	cfg := newConfig(t, ca, kid, hmacB64)
+	leaf := pki.KeyMLDSA65 // 末端の証明書の鍵の種類
+	cfg.KeyType = leaf
+	listen := freeAddr(t)
+	cfg.Challenge = config.AgentChallenge{Type: config.ChallengeHTTP01, Listen: listen}
+	ca.SetTarget(config.ChallengeHTTP01, listen)
+	a := newAgent(t, cfg, ca)
+	if err := a.Obtain(ctx); err != nil {
+		t.Fatalf("Obtain: %v", err)
+	}
+	st := a.Check(time.Now())
+	if st.NeedsRenewal() {
+		t.Fatalf("取得直後なのに更新が必要: %s", st.Reason)
+	}
+	want := []string{leaf, pki.KeyMLDSA65, pki.KeyMLDSA87} // 末端・中間 CA・ルート CA
+	if len(st.Algorithms) != len(want) {
+		t.Fatalf("Algorithms: %+v", st.Algorithms)
+	}
+	for i, c := range st.Algorithms {
+		if c.KeyType != want[i] || !strings.HasPrefix(c.Signature, "ML-DSA") {
+			t.Errorf("%s: 鍵 %s・署名 %s（鍵 %s・署名 ML-DSA のはず）", c.Role, c.KeyType, c.Signature, want[i])
+		}
+	}
+}

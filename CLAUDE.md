@@ -61,7 +61,7 @@
 
 対応する最低のバージョンは `go.mod` の `go` の行が正。CI のテストは、この版（`min`）と最新の版（`stable`）の両方で動く。
 
-1. リリースノート（`https://go.dev/doc/go1.NN`）で、このリポジトリに関係する変更を確かめる。特に `crypto/tls`・`crypto/x509`・`encoding/json`、`GODEBUG` の設定（廃止されるものと、既定値が変わるもの。既定値は `go.mod` の `go` の行で決まるので、上げると効く）、対応する OS の版（macOS の最低の版など）。`GODEBUG` は、新しい版のソースの `src/internal/godebugs/table.go` で `Changed` / `Removed` がその版のものを見れば、リリースノートが見られなくても確かめられる。
+1. リリースノート（`https://go.dev/doc/go1.NN`）で、このリポジトリに関係する変更を確かめる。特に `crypto/tls`・`crypto/x509`・`encoding/json`、`GODEBUG` の設定（廃止されるものと、既定値が変わるもの。既定値は `go.mod` の `go` の行で決まるので、上げると効く）、対応する OS の版（macOS の最低の版など）、耐量子暗号の対応（`crypto/mldsa`・`crypto/mlkem`、TLS の鍵交換・署名方式の既定値。`docs/*/security.md` の「クリプト・アジリティ」と `docs/*/operations.md` の「耐量子の署名（ML-DSA）へ移る」の互換性の表を合わせる）。`GODEBUG` は、新しい版のソースの `src/internal/godebugs/table.go` で `Changed` / `Removed` がその版のものを見れば、リリースノートが見られなくても確かめられる。
 2. `go mod edit -go=1.NN.N && go mod tidy` で `go.mod` を上げる（CI の `min` も追従する）。
 3. 次の文書の版の記載を合わせる（日本語・英語の両方）: `README.md` / `README.en.md`（インストール）、`docs/*/getting-started.md`（必要なもの・macOS）、`docs/*/test-procedure.md`（必要なもの）、`docs/playground/Dockerfile`（`golang:1.NN-bookworm`）。
 4. 新しい版で `go test -race ./...`、`MTLS_LANG=en go test ./...`、`go vet ./...`、staticcheck、lego との相互接続試験を通す（`GOTOOLCHAIN=go1.NN.N` を付ければ、手元の Go のままで試せる。`go run …staticcheck@…` のようなツールの実行にも付ける。付けないと、ツール側の `go.mod` の版で動く）。staticcheck が新しい版に対応していなければ、`ci.yml` の版も上げる。
