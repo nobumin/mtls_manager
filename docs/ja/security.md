@@ -72,8 +72,38 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 連携先のルート CA の入れ替え（連携版） | 古いルートの鍵で署名した予告で、連携を切らずに行える |
 | 耐量子の署名（ML-DSA） | ルート CA・中間 CA・末端の鍵を ML-DSA（FIPS 204）にでき、ルート CA の入れ替えの手順で通信を止めずに移れる（[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)）。Go のアプリと、OpenSSL 3.5 以降の nginx・curl で使える。管理画面（ブラウザ）・連携版の署名・ACME のアカウント鍵はまだ使えない（連携版を使う間は、ルート CA・中間 CA とも従来の方式。ML-DSA だと mtls-ca が起動しない）。ML-DSA は TLS 1.3 だけで使え、ACME クライアントも ML-DSA への対応が要る（ACME サーバの証明書を中間 CA が署名するため） |
 | 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる。設定 `key_exchange`（ライブラリは `KeyExchange`）で、従来の方式に落ちないよう耐量子の方式だけに限れる（`hybrid`、または CNSA 2.0 に合わせた `cnsa2`。[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。`GODEBUG=tlsmlkem=0` で既定から外されていれば、起動時に警告する |
-| 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（ハイブリッドか）・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
+| 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（耐量子か）・暗号スイート・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
 | 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 2 分 |
+
+### CNSA 2.0 との対応
+
+米国 NSA は、国家安全保障システムの暗号を CNSA 2.0（耐量子の方式を含む暗号の組み合わせ）へ移すよう求めています（2026 年 12 月には、耐量子暗号への即時の移行を勧告しました）。
+mtls_manager の設定で CNSA 2.0 の各要件にどこまで合わせられるかを、次の表にまとめます。この表は mtls_manager で何ができるかの整理で、適合の証明ではありません。期限などの正確な要件は、NSA の CNSA 2.0 の文書で確かめてください。
+
+| CNSA 2.0 の要件 | mtls_manager での対応 | 状態 |
+| --- | --- | --- |
+| 鍵の確立: ML-KEM-1024 | `key_exchange: cnsa2`（ライブラリは `KeyExchange: "cnsa2"`）で、TLS 1.3 の鍵交換を `SecP384r1MLKEM1024`（P-384 と ML-KEM-1024 のハイブリッド）と `MLKEM1024`（ML-KEM-1024 単体）に限る。mtls-agent・mtls-ca（ACME サーバ・管理画面）・`mtls` ライブラリに効く（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)） | 対応 |
+| 電子署名: ML-DSA-87 | ルート CA・中間 CA（`mtlsctl` の `-key-type ml-dsa-87`）と末端（`key_type: ml-dsa-87`）の証明書。ACME のアカウント鍵と連携版の署名（JWS）は従来の方式のまま（連携版を使う間は、ルート CA・中間 CA も従来の方式） | 一部（[#19](https://github.com/nobumin/mtls_manager/issues/19)） |
+| 共通鍵暗号: AES-256 | TLS 1.3 の暗号スイートは Go では設定できない。Go が受ける側のときは、AES の命令を持つ CPU なら AES-128-GCM を選ぶ（相手が AES-256 を優先していても。OpenSSL 3.5.5 の相手で確認済み）。nginx など OpenSSL の側で `ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;` と限れば、Go のクライアントも AES-256 でつながる（nginx 1.29 / OpenSSL 3.5.5 で確認済み）。使った暗号スイートは `mtls.LogConnection` の `cipher_suite` で確かめられる | Go どうしの接続では不可（Go の制約） |
+| ハッシュ: SHA-384 以上 | TLS 1.3 の握手のハッシュは暗号スイートで決まる（`TLS_AES_256_GCM_SHA384` なら SHA-384、`TLS_AES_128_GCM_SHA256` なら SHA-256）。ML-DSA の署名は内部で SHAKE256 を使う。このほかの SHA-256 は、ACME の手順で決まっているもの（チャレンジの検証、RFC 8555）・管理画面の CSRF 対策の HMAC・表示用の証明書の指紋とトラストバンドルの ETag | 共通鍵暗号と同じ |
+| ソフトウェア・ファームウェアの署名: LMS / XMSS | mtls_manager の範囲外 | — |
+
+CNSA 2.0 に寄せる構成は、ルート CA・中間 CA・末端をすべて `ml-dsa-87` にし、mtls-ca と全サーバの mtls-agent・アプリで `key_exchange`（`KeyExchange`）を `cnsa2` にすることです。このとき、次の制約があります。
+
+- **ブラウザ**: 管理画面は、今のブラウザでは開けない（ML-DSA の証明書と ML-KEM-1024 の鍵交換に対応していないため）。
+- **連携版**: 使えない（ルート CA・中間 CA が ML-DSA だと mtls-ca が起動しない）。
+- **OpenSSL の相手**: nginx・curl は OpenSSL 3.5 以降が必要で、グループの指定も要る（`ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`、`curl --curves SecP384r1MLKEM1024`）。
+
+### NSA の勧告と mtls_manager
+
+NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価と優先順位付け、移行、クリプト・アジリティの確保を求めています。mtls_manager では、それぞれ次のように進められます。
+
+| 勧告 | mtls_manager でできること |
+| --- | --- |
+| 棚卸し | `mtls-agent check`（各サーバの証明書の鍵の種類・署名方式）、管理画面の概要（CA の方式と、鍵の種類ごとの証明書の枚数）、`mtls.LogConnection`（接続ごとの TLS の版・鍵交換・暗号スイート・相手の鍵）。`post_quantum_key_exchange=false` の相手が、まだ従来の鍵交換でつないでいる相手 |
+| 優先順位 | 先に鍵交換を耐量子にする（通信を保存しておき後で解読する攻撃は、今の通信が対象になるため）。署名は、破られる前に入れ替えれば足りる |
+| 移行 | 鍵交換は `default` → `hybrid` → `cnsa2` の順に段階的に狭める（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。署名はルート CA の入れ替えの手順で ML-DSA へ移る（[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)） |
+| クリプト・アジリティ | 上の「いまできること」（末端の証明書は既定 24 時間、通信を止めないルート CA の入れ替え） |
 
 ### 方針
 
@@ -89,6 +119,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | 耐量子の署名（ML-DSA）の残り: JWS（ACME のアカウント鍵、連携版のトラストバンドル・予告の署名。go-jose の対応待ち）、管理画面をブラウザで使えるようにする | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | 中間 CA の鍵の HSM / KMS 対応、ライブラリでの失効の確認 | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
+| Go どうしの接続を AES-256 に限る（CNSA 2.0） | Go が TLS 1.3 の暗号スイートの設定を持たないため、Go の対応を待つ（[CNSA 2.0 との対応](#cnsa-20-との対応)） |
 
 ## 実装上の判断
 

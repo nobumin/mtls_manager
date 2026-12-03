@@ -341,7 +341,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方式（`X25519MLKEM768`）を使います。相手が対応していなければ、従来の方式（`X25519` など）になります。
 
 - **Go のアプリ**: 握手を終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
-  属性 `category=tls` で絞り込み、`hybrid_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
+  属性 `category=tls` で絞り込み、`post_quantum_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
   - 受ける側（サーバ）: `http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します。接続ごとに 1 回記録します。
   - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
 
@@ -354,11 +354,12 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   ```
 
   ```text
-  INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
+  INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false post_quantum_key_exchange=false cipher_suite=TLS_AES_128_GCM_SHA256 peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
   ```
 
   `LogConnection` は接続（握手）ごとに 1 行出します。毎回つなぎ直す相手（ヘルスチェックなど）が多いサーバでは、ログではなく自分の関数を渡し（`mtls.ConnectionInfo` を受け取る）、相手と方式の組ごとに数えてください。
-  `HybridKeyExchange` は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
+  `post_quantum_key_exchange`（`PostQuantumKeyExchange`）は、耐量子の方式（ハイブリッド方式と、`key_exchange: cnsa2` で使われ得る ML-KEM 単体の `MLKEM1024`）なら true です。`hybrid_key_exchange`（`HybridKeyExchange`）は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
+  `cipher_suite` は暗号スイートで、共通鍵暗号が AES-128 か AES-256 かが分かります（CNSA 2.0 は AES-256 を求めます。[セキュリティ設計](security.md#cnsa-20-との対応)）。
 
 - **nginx・curl などの OpenSSL を使うソフト**: ハイブリッド方式を使うかは OpenSSL の版で決まります。
   OpenSSL 3.5 以降は、既定で `X25519MLKEM768` を優先します。3.4 以前は対応していないので、従来の方式になります（Debian 12 の OpenSSL は 3.0 系。playground の nginx・curl もこれ）。

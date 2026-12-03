@@ -163,7 +163,7 @@ docker compose exec server-b curl --cacert /etc/mtls-agent/tls/ca.pem --cert /et
 Remove the certificate (`--cert` / `--key`) to see both refuse the connection.
 
 server-a (the Go application) logs the algorithms used by every connection whose handshake completed (`mtls.ObserveConnState` and `mtls.LogConnection`).
-server-b's curl uses OpenSSL 3.0 from Debian 12, so the key exchange shows as classical (`key_exchange=X25519 hybrid_key_exchange=false`).
+server-b's curl uses OpenSSL 3.0 from Debian 12, so the key exchange shows as classical (`key_exchange=X25519 post_quantum_key_exchange=false`).
 Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` ([operations guide](../en/operations.md#checking-the-algorithms-in-use)).
 
 ```bash

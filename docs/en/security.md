@@ -72,8 +72,38 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Rotating a partner's root CA (federation) | Done without breaking the federation, using an announcement signed with the old root's key |
 | Post-quantum signatures (ML-DSA) | Root CA, intermediate CA and end-entity keys can use ML-DSA (FIPS 204), and you can move to it without stopping communication using the root CA rotation procedure ([operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)). Works with Go applications and with nginx / curl on OpenSSL 3.5 or later. Not yet available for the admin UI (browsers), federation signatures, and ACME account keys (while using federation, keep classical keys for both the root and intermediate CAs; mtls-ca does not start with ML-DSA). ML-DSA works only with TLS 1.3, and ACME clients also need ML-DSA support (the ACME server certificate is signed by the intermediate CA) |
 | Post-quantum hybrid key exchange | With Go 1.27 defaults, Go-to-Go connections (`mtls` library, mtls-agent, mtls-ca) prefer `X25519MLKEM768` over TLS 1.3. This protects against attackers who record traffic now to decrypt it later. Peers without support fall back to classical key exchange. The `key_exchange` setting (`KeyExchange` in the library) limits key exchange to post-quantum methods with no fallback (`hybrid`, or `cnsa2` to match CNSA 2.0; see the [operations guide](operations.md#limiting-key-exchange-to-post-quantum-methods-key_exchange)). A warning is logged at startup if `GODEBUG=tlsmlkem=0` removes them from the defaults |
-| Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (hybrid or not) and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
+| Inventory of algorithms in use | `mtls-agent check` and the admin UI overview show key types and signature algorithms of certificates. Go applications can log the TLS version, key exchange (post-quantum or not), cipher suite and peer key type of every completed connection with `mtls.ObserveConnState` and `mtls.ClientTrace` (`mtls.LogConnection`). nginx and curl use hybrid key exchange with OpenSSL 3.5 and later ([operations guide](operations.md#checking-the-algorithms-in-use)) |
 | Rotating when an algorithm is broken | A procedure to move to a root CA with a different algorithm without stopping communication ([operations guide](operations.md#when-an-algorithm-is-broken)). It can be drilled with the playground's `rotate-root.sh` (about two minutes for two servers and the administrator) |
+
+### Mapping to CNSA 2.0
+
+The US NSA requires national security systems to move to CNSA 2.0 (a suite of algorithms that includes post-quantum ones), and in December 2026 advised an immediate transition to post-quantum cryptography.
+The table below shows how far each CNSA 2.0 requirement can be met with mtls_manager's settings. It describes what mtls_manager can do; it is not a proof of compliance. Check NSA's CNSA 2.0 documents for the exact requirements, including deadlines.
+
+| CNSA 2.0 requirement | What mtls_manager offers | Status |
+| --- | --- | --- |
+| Key establishment: ML-KEM-1024 | `key_exchange: cnsa2` (`KeyExchange: "cnsa2"` in the library) limits TLS 1.3 key exchange to `SecP384r1MLKEM1024` (hybrid of P-384 and ML-KEM-1024) and `MLKEM1024` (ML-KEM-1024 alone). Applies to mtls-agent, mtls-ca (ACME server and admin UI) and the `mtls` library ([operations guide](operations.md#limiting-key-exchange-to-post-quantum-methods-key_exchange)) | Supported |
+| Digital signatures: ML-DSA-87 | Root CA and intermediate CA (`mtlsctl -key-type ml-dsa-87`) and end-entity (`key_type: ml-dsa-87`) certificates. ACME account keys and federation signatures (JWS) remain classical (while using federation, the root and intermediate CAs also stay classical) | Partial ([#19](https://github.com/nobumin/mtls_manager/issues/19)) |
+| Symmetric encryption: AES-256 | Go does not let you configure TLS 1.3 cipher suites. As the receiving side, Go picks AES-128-GCM on CPUs with AES instructions (even when the peer prefers AES-256; confirmed with an OpenSSL 3.5.5 peer). If the OpenSSL side, such as nginx, is limited with `ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;`, Go clients connect with AES-256 (confirmed with nginx 1.29 / OpenSSL 3.5.5). The cipher suite used can be checked with `cipher_suite` from `mtls.LogConnection` | Not possible between Go peers (Go limitation) |
+| Hashing: SHA-384 or stronger | The TLS 1.3 handshake hash is set by the cipher suite (SHA-384 for `TLS_AES_256_GCM_SHA384`, SHA-256 for `TLS_AES_128_GCM_SHA256`). ML-DSA signatures use SHAKE256 internally. Other uses of SHA-256 are fixed by the ACME protocol (challenge validation, RFC 8555), the admin UI's CSRF HMAC, and display fingerprints of certificates and the trust bundle ETag | Same as symmetric encryption |
+| Software and firmware signing: LMS / XMSS | Outside mtls_manager's scope | — |
+
+To get close to CNSA 2.0, use `ml-dsa-87` for the root CA, intermediate CA and end entities, and set `key_exchange` (`KeyExchange`) to `cnsa2` on mtls-ca and on every server's mtls-agent and application. This comes with the following limits.
+
+- **Browsers**: current browsers cannot open the admin UI (they support neither ML-DSA certificates nor ML-KEM-1024 key exchange).
+- **Federation**: not available (mtls-ca does not start when the root or intermediate CA uses ML-DSA).
+- **OpenSSL peers**: nginx and curl need OpenSSL 3.5 or later and an explicit group setting (`ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`, `curl --curves SecP384r1MLKEM1024`).
+
+### The NSA advisory and mtls_manager
+
+The NSA advisory asks for an inventory of cryptographic dependencies, risk assessment and prioritization, migration, and crypto agility. With mtls_manager, each can be done as follows.
+
+| Advisory | What mtls_manager offers |
+| --- | --- |
+| Inventory | `mtls-agent check` (key type and signature algorithm of each server's certificates), the admin UI overview (the CA's algorithms and the number of certificates per key type), `mtls.LogConnection` (TLS version, key exchange, cipher suite and peer key per connection). Peers logged with `post_quantum_key_exchange=false` still use classical key exchange |
+| Prioritization | Make key exchange post-quantum first (attackers who record traffic now to decrypt it later target today's traffic). For signatures, replacing them before they are broken is enough |
+| Migration | Narrow key exchange step by step: `default` → `hybrid` → `cnsa2` ([operations guide](operations.md#limiting-key-exchange-to-post-quantum-methods-key_exchange)). Move signatures to ML-DSA with the root CA rotation procedure ([operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)) |
+| Crypto agility | "What you can do today" above (24-hour end-entity certificates by default, root CA rotation without stopping communication) |
 
 ### Principles
 
@@ -89,6 +119,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
 | Distributing `ca_root` to servers signed (less manual work for root CA rotation) | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | Remaining work for post-quantum signatures (ML-DSA): JWS (ACME account keys, federation trust bundle and announcement signatures; waiting for go-jose), making the admin UI usable from browsers | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | HSM / KMS for the intermediate CA key, revocation checks in the library | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
+| Limiting Go-to-Go connections to AES-256 (CNSA 2.0) | Waiting for Go, which has no setting for TLS 1.3 cipher suites ([Mapping to CNSA 2.0](#mapping-to-cnsa-20)) |
 
 ## Implementation choices
 
