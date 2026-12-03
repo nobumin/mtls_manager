@@ -123,15 +123,26 @@ func New(command []string, timeout time.Duration, pub crypto.PublicKey) (*Signer
 	}, nil
 }
 
-// CheckCommand は、署名のコマンドが絶対パスの通常のファイルで、所有者以外が書き換えられないことを確かめる
-// （秘密鍵ファイルを 0600 に限るのと同じ考え方。書き換えられると、どんな内容にも署名させられる）。
+// CheckCommand は、署名のコマンドを他人が差し替えられないことを確かめる（秘密鍵ファイルを 0600 に限るのと同じ考え方。
+// 差し替えられると、HSM / KMS の鍵でどんな内容にも署名させられる。mtls-ca は署名を検証するが、正しい鍵の署名なら通るので気づけない）。
+//   - 絶対パスの通常のファイルで、シンボリックリンクでない（リンクの張り替えで差し替えられるため。実体のパスを指定する）
+//   - ファイルは、所有者が root か mtls-ca を動かしている利用者で、group / other が書けず、実行できる
+//   - ファイルを置いたディレクトリから / までのすべての段が、所有者が root か mtls-ca の利用者で、group / other が書けない
+//     （書けるとファイルを消して置き換えられる。sticky ビットのあるディレクトリは、他人のファイルを消せないので例外）。
+//     途中の段がシンボリックリンク（/bin → /usr/bin など）なら、リンクの先の実体のパスの各段も同じく確かめる
+//
+// 確かめてから起動するまでの間に差し替えられる余地は残るが、置き場所の段をすべて確かめることで、差し替えられる配置そのものを拒否する。
 func CheckCommand(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf(i18n.T("署名のコマンド %q は絶対パスで指定する", "the signing command %q must be an absolute path"), path)
 	}
-	fi, err := os.Stat(path)
+	path = filepath.Clean(path)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf(i18n.T("署名のコマンド: %w", "signing command: %w"), err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf(i18n.T("署名のコマンド %s はシンボリックリンク。リンク先の実体のパスを指定する", "the signing command %s is a symbolic link; specify the path of the actual file"), path)
 	}
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf(i18n.T("署名のコマンド %s は通常のファイルではない", "the signing command %s is not a regular file"), path)
@@ -142,7 +153,41 @@ func CheckCommand(path string) error {
 	if fi.Mode().Perm()&0o100 == 0 {
 		return fmt.Errorf(i18n.T("署名のコマンド %s に実行の権限が無い", "the signing command %s is not executable"), path)
 	}
+	if err := checkOwner(path, fi); err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf(i18n.T("署名のコマンド: %w", "signing command: %w"), err)
+	}
+	for _, p := range []string{path, real} {
+		if err := checkParents(p); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// checkParents は path を置いたディレクトリから / までの各段を確かめる。シンボリックリンクの段は、リンクそのものの権限に意味が無いので
+// 飛ばす（リンクを置いたディレクトリは次の段で確かめ、リンクの先は実体のパスの側で確かめる）。
+func checkParents(path string) error {
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		fi, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf(i18n.T("署名のコマンド: %w", "signing command: %w"), err)
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
+				return fmt.Errorf(i18n.T("署名のコマンドを置いたディレクトリ %s は所有者以外も書き換えられる（%04o）。ほかの利用者がコマンドを差し替えられるので、chmod go-w にするか、別の場所に置く", "the directory %s holding the signing command is writable by others (%04o); other users could replace the command, so run chmod go-w or move it elsewhere"), dir, fi.Mode().Perm())
+			}
+			if err := checkOwner(dir, fi); err != nil {
+				return err
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
 }
 
 // Public は公開鍵を返す。

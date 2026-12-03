@@ -45,7 +45,7 @@
 | `root_cert` | （必須） | ルート CA の証明書 |
 | `intermediate_cert` | （必須） | 中間 CA の証明書 |
 | `intermediate_key` | （これか `intermediate_signer` のどちらかが必須） | 中間 CA の秘密鍵。**0600 でなければ起動しない** |
-| `intermediate_signer.command` | （なし） | 中間 CA の鍵を HSM / KMS に置くときの、外部の署名プロセス（コマンドと引数。例 `["/usr/local/bin/hsm-sign", "--slot", "1"]`）。`intermediate_key` とは同時に指定できない。先頭は絶対パスで、**所有者以外が書き換えられる（`go-w` でない）と起動しない**。署名のたびに起動する。起動の時点で試しに 1 回署名させ、中間 CA の証明書の公開鍵で検証できなければ起動しない（[運用ガイド](operations.md#中間-ca-の鍵を-hsm--kms-に置くintermediate_signer)） |
+| `intermediate_signer.command` | （なし） | 中間 CA の鍵を HSM / KMS に置くときの、外部の署名プロセス（コマンドと引数。例 `["/usr/local/bin/hsm-sign", "--slot", "1"]`）。`intermediate_key` とは同時に指定できない。先頭は絶対パスで、**他人が差し替えられる配置だと起動しない**（シンボリックリンクでないこと。ファイルとそれを置いたディレクトリから `/` までの各段が、root か mtls-ca の利用者の所有で、group / other が書けないこと〔sticky ビットのあるディレクトリは例外〕）。署名のたびに起動する。起動の時点で試しに 1 回署名させ、中間 CA の証明書の公開鍵で検証できなければ起動しない（[運用ガイド](operations.md#中間-ca-の鍵を-hsm--kms-に置くintermediate_signer)） |
 | `intermediate_signer.timeout` | `"10s"` | 1 回の署名の待ち時間（上限 `5m`） |
 | `eab_file` | （必須） | EAB 鍵ファイル（`mtlsctl eab` で管理）。**0600 でなければ起動しない**。変更は再起動なしで反映される |
 | `allowed_client_cidrs` | `[]`（制限なし） | CA に接続できる送信元（CIDR または IP アドレス）。TCP の接続元で判定し、`X-Forwarded-For` は見ない |

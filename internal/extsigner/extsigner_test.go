@@ -234,3 +234,94 @@ func TestCheckCommand(t *testing.T) {
 		t.Error("上限を超える待ち時間を受け付けた")
 	}
 }
+
+// コマンドを他人が差し替えられる配置（シンボリックリンク・他人が書けるディレクトリ・他人の所有）は拒否する。
+func TestCheckCommandPlacement(t *testing.T) {
+	write := func(t *testing.T, dir string) string {
+		t.Helper()
+		p := filepath.Join(dir, "sign")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	mkdir := func(t *testing.T, parent, name string, perm os.FileMode) string {
+		t.Helper()
+		d := filepath.Join(parent, name)
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, perm); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	base := t.TempDir()
+
+	safe := mkdir(t, base, "safe", 0o755)
+	good := write(t, safe)
+	if err := extsigner.CheckCommand(good); err != nil {
+		t.Fatalf("正しい配置: %v", err)
+	}
+
+	link := filepath.Join(safe, "link")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := extsigner.CheckCommand(link); err == nil {
+		t.Error("シンボリックリンクを受け付けた")
+	}
+
+	open := mkdir(t, base, "open", 0o777)
+	if err := extsigner.CheckCommand(write(t, open)); err == nil {
+		t.Error("誰でも書けるディレクトリ（sticky なし）のコマンドを受け付けた")
+	}
+	// 親の親が誰でも書ける場合も、親ディレクトリごと置き換えられるので拒否する。
+	nested := mkdir(t, open, "bin", 0o755)
+	if err := extsigner.CheckCommand(write(t, nested)); err == nil {
+		t.Error("親の親が誰でも書けるコマンドを受け付けた")
+	}
+
+	sticky := mkdir(t, base, "sticky", 0o777|os.ModeSticky)
+	if err := extsigner.CheckCommand(write(t, sticky)); err != nil {
+		t.Errorf("sticky のディレクトリ: %v", err)
+	}
+
+	// 途中の段がシンボリックリンクなら、リンクの先の実体の段も確かめる。
+	if err := os.Symlink(safe, filepath.Join(base, "via-safe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := extsigner.CheckCommand(filepath.Join(base, "via-safe", "sign")); err != nil {
+		t.Errorf("安全なディレクトリへのリンクを通るパス: %v", err)
+	}
+	openReal := mkdir(t, open, "real", 0o755)
+	write(t, openReal)
+	if err := os.Symlink(openReal, filepath.Join(base, "via-open")); err != nil {
+		t.Fatal(err)
+	}
+	if err := extsigner.CheckCommand(filepath.Join(base, "via-open", "sign")); err == nil {
+		t.Error("リンクの先が誰でも書けるディレクトリの下にあるコマンドを受け付けた")
+	}
+
+	// 所有者が root でも自分でもないファイル・ディレクトリ（root で動かしているときだけ確かめられる）。
+	if os.Geteuid() != 0 {
+		return
+	}
+	other := mkdir(t, base, "other", 0o755)
+	p := write(t, other)
+	if err := os.Chown(p, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	if err := extsigner.CheckCommand(p); err == nil {
+		t.Error("他人の所有のコマンドを受け付けた")
+	}
+	if err := os.Chown(p, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(other, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	if err := extsigner.CheckCommand(p); err == nil {
+		t.Error("他人の所有のディレクトリに置いたコマンドを受け付けた")
+	}
+}

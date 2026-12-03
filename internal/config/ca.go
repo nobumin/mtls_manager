@@ -82,7 +82,7 @@ type CAAdmin struct {
 
 // ExternalSigner は外部の署名プロセス（HSM / KMS の鍵で署名するコマンド）の設定。入出力の形式は internal/extsigner。
 type ExternalSigner struct {
-	// Command はコマンドと引数。先頭は絶対パスで、所有者以外が書き換えられないこと。署名のたびに起動する。
+	// Command はコマンドと引数。先頭は実体のファイルの絶対パスで、他人が差し替えられないこと（extsigner.CheckCommand）。署名のたびに起動する。
 	Command []string `yaml:"command"`
 	// Timeout は 1 回の署名の待ち時間。既定 10s、上限 5m。
 	Timeout Duration `yaml:"timeout"`

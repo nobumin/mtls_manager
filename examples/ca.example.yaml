@@ -24,7 +24,7 @@ intermediate_key: "/etc/mtls-ca/intermediate.key" # 0600 必須 / must be 0600
 # 中間 CA の鍵を HSM / KMS に置くときは、intermediate_key の代わりに外部の署名プロセスを指定する（どちらか一方）
 # / To keep the intermediate CA key in an HSM / KMS, set an external signing process instead of intermediate_key (one or the other)
 # intermediate_signer:
-#   command: ["/usr/local/bin/hsm-sign", "--key", "mtls-intermediate"]  # 絶対パス・go-w 必須 / absolute path, must be go-w
+#   command: ["/usr/local/bin/hsm-sign", "--key", "mtls-intermediate"]  # 実体の絶対パス。root か mtls-ca の所有で、ファイルと親ディレクトリは go-w / actual file, owned by root or mtls-ca, file and parents go-w
 #   timeout: "10s"
 
 # EAB 鍵ファイル（mtlsctl eab create で作成。0600 必須）/ EAB key file (must be 0600)
