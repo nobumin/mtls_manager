@@ -120,6 +120,7 @@ CI（`.github/workflows/ci.yml`）では、書式、静的解析（staticcheck�
 各 OS・CPU 向けのビルド、govulncheck、gitleaks を実行します。
 CI は develop / main 向けの PR（作成・更新）のときだけ動き、マージ後の push では動きません。
 コードを変えていなくても新しい脆弱性が公表されることがあるので、`.github/workflows/weekly.yml` で develop と main を週 1 回 govulncheck で確かめます。
+同じワークフローで、待っている機能に依存ライブラリが対応したかも確かめます（`test/upstream/`。依存を最新の版に上げて `go test -tags upstream` を実行し、対応した週に失敗して知らせます。今は `golang.org/x/crypto/acme` の ML-DSA のアカウント鍵、[#19](https://github.com/nobumin/mtls_manager/issues/19)）。
 
 ## ライセンス
 
