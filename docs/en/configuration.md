@@ -48,6 +48,8 @@ The admin UI is shown in the language `mtls-ca` was started with (the browser's 
 | `eab_file` | (required) | EAB key file (managed with `mtlsctl eab`). **Must be 0600.** Changes take effect without a restart |
 | `allowed_client_cidrs` | `[]` (no restriction) | Sources allowed to connect (CIDRs or IP addresses). Checked against the TCP peer; `X-Forwarded-For` is ignored |
 | `key_exchange` | `"default"` | TLS key exchange policy (ACME server and admin UI). `default` (Go defaults) / `hybrid` (post-quantum hybrid methods only) / `cnsa2` (only methods using ML-KEM-1024). `hybrid` / `cnsa2` use TLS 1.3 only (see the [operations guide](operations.md#limiting-key-exchange-to-post-quantum-methods-key_exchange)) |
+| `algorithms.cert_keys` | `[]` (not narrowed) | Key types of issued certificates (same notation as mtls-agent's `key_type`). When set, CSRs with other keys are rejected. RSA matches only keys of exactly 2048 / 3072 / 4096 bits. The configuration can only narrow them (values outside the list and duplicates are errors). Check the impact with `mtls-ca inventory` before narrowing ([operations guide](operations.md#narrowing-accepted-algorithms-algorithms)) |
+| `algorithms.account_algorithms` | `[]` (not narrowed; `ES256` / `ES384` / `RS256` / `EdDSA`) | Signature algorithms of ACME account keys. When set, requests signed otherwise are rejected, **including those of existing accounts** (their mtls-agent can no longer renew; change mtls-agent's `account_key_type` first) |
 | `policy.allowed_domains` | (required) | Domains that may be issued (the domain and its subdomains). Must be within the intermediate's name constraints |
 | `policy.max_names_per_order` | `10` | Maximum names per certificate (1–100) |
 | `cert.validity` | `"24h"` | Lifetime of issued certificates (10m–90d). Capped at the intermediate's expiry; if the capped lifetime would be less than half of this value, issuance is refused (a signal to rotate the intermediate) |
@@ -96,6 +98,10 @@ These open the database directly, so **stop mtls-ca first**.
 ```sh
 mtls-ca certs  -config /etc/mtls-ca/config.yaml [-all]               # list issued certificates (status: valid, revoked, expired, incomplete)
 mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <hex> [-reason 1]
+mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-account-algorithms ES384] [-affected]
+                                                                     # algorithms of valid accounts and certificates, and those affected by narrowing
+mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <account ID>
+                                                                     # deactivate an account (its requests are rejected; issued certificates are not revoked)
 ```
 
 ## mtls-agent
@@ -105,11 +111,12 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <hex> [-reason 1]
 | `ca_url` | (required) | ACME directory URL (`https://.../acme/directory`) |
 | `ca_root` | (required) | Root CA certificate, used to verify the CA connection and issued certificates. During a root rotation the file may contain both the old and new roots |
 | `account_key` | (required) | ACME account key, created on first run (0600). Internal state is kept next to it in the key file name plus `.state.json` (e.g. `account.key.state.json`; time of issuance and intermediate CA, 0600) |
-| `eab.kid` | | kid printed by `mtlsctl eab create`; used only for the first registration |
-| `eab.hmac_file` | | HMAC key file (**must be 0600**). Can also be given via the `MTLS_AGENT_EAB_HMAC` environment variable. Not needed after registration |
+| `eab.kid` | | kid printed by `mtlsctl eab create`; used only for the first registration (and when re-registering after changing `account_key_type`) |
+| `eab.hmac_file` | | HMAC key file (**must be 0600**). Can also be given via the `MTLS_AGENT_EAB_HMAC` environment variable. Not needed after registration (needed again while re-registering after changing `account_key_type`) |
 | `names` | (required) | Names (FQDNs) on the certificate. Must be allowed by the EAB key |
 | `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` (post-quantum signatures; peers need OpenSSL 3.5 or later; see the [operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)) |
 | `key_exchange` | `"default"` | TLS key exchange policy for connections to the CA. `default` / `hybrid` / `cnsa2` (same as `key_exchange` of mtls-ca). Applied by `systemctl reload` |
+| `account_key_type` | `"ecdsa-p256"` | Type of the ACME account key: `ecdsa-p256` (signature ES256) / `ecdsa-p384` (ES384). If it differs from the current key, the next connection to the CA creates a new key, registers it again with EAB and replaces `account_key` on success (otherwise the current key is kept and a warning is logged). During the replacement the keys are kept next to `account_key` as `.new` (the new key before registration) and `.old` (the old key); they are removed once the old account has been deactivated with the old key (if it cannot be deactivated, `.old` is kept and a warning is logged). Applied by `systemctl reload` |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`, tls-alpn-01: `":443"` | Address opened only during validation |
 | `challenge.webroot` | | If set, http-01 writes response files into an existing web server's document root instead of listening |

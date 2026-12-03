@@ -32,6 +32,10 @@ key_type: "ecdsa-p256"
 #   cnsa2（ML-KEM-1024 だけ / ML-KEM-1024 only）
 key_exchange: "default"
 
+# ACME のアカウント鍵 / ACME account key: ecdsa-p256（既定 / default、ES256）, ecdsa-p384（ES384）
+#   変えると、次に CA へつなぐときに EAB で登録し直す / changing it re-registers with EAB at the next connection to the CA
+account_key_type: "ecdsa-p256"
+
 challenge:
   # http-01（既定）または tls-alpn-01 / http-01 (default) or tls-alpn-01
   type: "http-01"

@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
+
 	"github.com/nobumin/mtls_manager/internal/config"
 	"github.com/nobumin/mtls_manager/internal/eab"
 	"github.com/nobumin/mtls_manager/internal/federation"
@@ -74,6 +76,8 @@ type Server struct {
 	fed       *federation.Builder
 	nonces    *nonceStore
 	allowed   []netip.Prefix
+	// accountAlgs は受け付けるアカウント鍵の署名方式（設定 algorithms.account_algorithms）。
+	accountAlgs []jose.SignatureAlgorithm
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -111,7 +115,8 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, issuer: o.Issuer, db: o.DB, eab: o.EAB, log: log, validator: v,
 		fed:    o.Federation,
 		nonces: newNonceStore(), allowed: o.Config.AllowedPrefixes(),
-		ctx: ctx, cancel: cancel, crlDirty: true,
+		accountAlgs: accountAlgs(o.Config.Algorithms.AccountAlgorithms),
+		ctx:         ctx, cancel: cancel, crlDirty: true,
 	}, nil
 }
 

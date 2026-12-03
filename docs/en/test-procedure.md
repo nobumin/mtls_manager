@@ -369,6 +369,19 @@ After AG-09 and AG-10, remove the broken configurations: `sudo rm /etc/mtls-agen
 | --- | --- | --- | --- |
 | AG-12 | `sudo systemctl stop mtls-ca` → `sudo systemctl reload mtls-agent@app1` → `journalctl -u mtls-agent@app1 -n 2 --no-pager` → `sudo systemctl start mtls-ca` → wait about a minute → `journalctl -u mtls-agent@app1 -n 3 --no-pager` | While stopped: `cannot obtain a certificate (will retry)` `… connection refused … retry_in=…`. After the CA starts, the retry logs `renewed the certificate`. The existing certificate keeps working meanwhile | |
 
+### Narrowing accepted algorithms (AG-13 to AG-17)
+
+Narrow the CA's accepted account key signature algorithms to ES384 and move app2's account key to P-384.
+Run AG-14 to AG-17 in a row (meanwhile, web1 and app1 cannot renew because their account keys are P-256).
+
+| ID | Steps | Expected result | Result |
+| --- | --- | --- | --- |
+| AG-13 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -account-algorithms ES384` → `sudo systemctl start mtls-ca` | `Accepted algorithms: cert_keys=(not narrowed) account_algorithms=ES384`. The accounts of web1, app1 and app2 show `KEY` `ecdsa-p256`, `ALG` `ES256` and `STATUS` `rejected`; all certificates are `OK`. The last line is `Impact: 3 / 3 accounts …, 0 / … certificates …` (the number of certificates depends on how many renewals have run) | |
+| AG-14 | Append `algorithms: {account_algorithms: ["ES384"]}` to `/etc/mtls-ca/config.yaml` and run `sudo systemctl restart mtls-ca` → `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` | The startup log shows `account_algorithms=[ES384]`. `renew` fails with `badSignatureAlgorithm` and exit code 1 | |
+| AG-15 | Add `account_key_type: "ecdsa-p384"` to `/etc/mtls-agent-app2/config.yaml` and run `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | "replaced the account key and registered again with the CA from=ecdsa-p256 to=ecdsa-p384" → "renewed the certificate", exit code 0. `check` shows `Account key: ecdsa-p384 (ACME signature ES384)`. Because the CA no longer accepts ES256, the warning "cannot deactivate the old account" is logged and `/var/lib/mtls-agent-app2/account.key.old` remains | |
+| AG-16 | `sudo systemctl stop mtls-ca` → find the `ACCOUNT` of app2's old account (`ALG` `ES256`) with `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -affected` → `sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <that value>` → run `inventory -affected` again → `sudo systemctl start mtls-ca` → `sudo rm /var/lib/mtls-agent-app2/account.key.old` | "deactivated account …". The second `inventory` no longer lists app2's old account (the accounts of web1 and app1 remain) | |
+| AG-17 | Remove the `algorithms` line from `/etc/mtls-ca/config.yaml`, run `sudo systemctl restart mtls-ca` → `sudo systemctl reload mtls-agent@web1` → `journalctl -u mtls-agent@web1 -n 3 --no-pager` | web1 logs "renewed the certificate" (removing the narrowing restores the previous behavior) | |
+
 ## 4. Application integration
 
 ### Go applications (`mtls` library)
@@ -458,7 +471,7 @@ Stop the Go server example with Ctrl+C in its terminal.
 | Section | Items | Passed | Failed | Notes |
 | --- | --- | --- | --- | --- |
 | 2. CA server | CA-01 to CA-12 | | | |
-| 3. mtls-agent | AG-01 to AG-12 | | | |
+| 3. mtls-agent | AG-01 to AG-17 | | | |
 | 4. Application integration | AP-01 to AP-12 | | | |
 | 5. Revocation and EAB key revocation | RV-01 to RV-07 | | | |
 

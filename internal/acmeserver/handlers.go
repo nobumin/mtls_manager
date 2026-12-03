@@ -509,7 +509,7 @@ func (s *Server) handleFinalize(r *http.Request, req *request) (*reply, *problem
 	if err != nil {
 		return nil, newProblem(http.StatusBadRequest, "badCSR", "%s", i18n.T("csr を base64url として解釈できない", "cannot decode csr as base64url"))
 	}
-	csr, prob := parseCSR(der, o.Names)
+	csr, prob := parseCSR(der, o.Names, s.cfg.Algorithms.CertKeys)
 	if prob != nil {
 		return nil, prob
 	}
@@ -595,8 +595,8 @@ func (s *Server) handleFinalize(r *http.Request, req *request) (*reply, *problem
 	return &reply{status: http.StatusOK, body: view, location: s.url(pathOrder + o.ID)}, nil
 }
 
-// parseCSR は CSR を検証し、名前が注文と完全に一致することを確かめる。
-func parseCSR(der []byte, want []string) (*x509.CertificateRequest, *problem) {
+// parseCSR は CSR を検証し、名前が注文と完全に一致することを確かめる。鍵の種類は certKeys に限る（空なら狭めない）。
+func parseCSR(der []byte, want, certKeys []string) (*x509.CertificateRequest, *problem) {
 	bad := func(format string, args ...any) (*x509.CertificateRequest, *problem) {
 		return nil, newProblem(http.StatusBadRequest, "badCSR", format, args...)
 	}
@@ -607,7 +607,7 @@ func parseCSR(der []byte, want []string) (*x509.CertificateRequest, *problem) {
 	if err := csr.CheckSignature(); err != nil {
 		return bad("%s", i18n.T("CSR の署名が不正", "invalid CSR signature"))
 	}
-	if err := pki.CheckPublicKey(csr.PublicKey); err != nil {
+	if err := pki.CheckAllowedKey(csr.PublicKey, certKeys); err != nil {
 		return nil, newProblem(http.StatusBadRequest, "badPublicKey", "%v", err)
 	}
 	if len(csr.IPAddresses)+len(csr.EmailAddresses)+len(csr.URIs) != 0 {

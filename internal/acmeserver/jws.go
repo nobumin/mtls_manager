@@ -16,11 +16,22 @@ import (
 
 	"github.com/nobumin/mtls_manager/internal/eab"
 	"github.com/nobumin/mtls_manager/internal/i18n"
+	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/store"
 )
 
-// アカウント鍵の署名に使える方式。HMAC と "none" は受け付けない。
-var accountAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.RS256, jose.EdDSA}
+// accountAlgs は、アカウント鍵の署名に使える方式（pki.AccountAlgorithms のうち、設定 algorithms.account_algorithms で狭めたもの）。
+// HMAC と "none" は受け付けない。
+func accountAlgs(allowed []string) []jose.SignatureAlgorithm {
+	if len(allowed) == 0 {
+		allowed = pki.AccountAlgorithms
+	}
+	out := make([]jose.SignatureAlgorithm, len(allowed))
+	for i, a := range allowed {
+		out[i] = jose.SignatureAlgorithm(a)
+	}
+	return out
+}
 
 // EAB の内側の JWS に使える方式。
 var eabAlgs = []jose.SignatureAlgorithm{jose.HS256, jose.HS384, jose.HS512}
@@ -49,7 +60,7 @@ func (s *Server) verify(r *http.Request, wantJWK bool) (*request, *problem) {
 	if !strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
 		return nil, malformed("%s", i18n.T("JWS は Flattened JSON 形式にする", "the JWS must use the Flattened JSON serialization"))
 	}
-	obj, err := jose.ParseSigned(string(body), accountAlgs)
+	obj, err := jose.ParseSigned(string(body), s.accountAlgs)
 	if err != nil {
 		return nil, newProblem(http.StatusBadRequest, "badSignatureAlgorithm", i18n.T("JWS を解釈できない: %v", "cannot parse the JWS: %v"), err)
 	}

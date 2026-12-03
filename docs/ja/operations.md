@@ -325,6 +325,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 
 - **各サーバ**: `mtls-agent check` が、末端の証明書・発行した中間 CA・信頼するルート CA の鍵の種類・署名方式・有効期限を表示します。
   設定の `key_type` と今の証明書の鍵が違うときは、その旨を表示します（次の更新で入れ替わる）。
+  ACME のアカウント鍵の種類と署名方式（`アカウント鍵: ecdsa-p256（ACME の署名 ES256）`）も表示します。設定の `account_key_type` と違うときは、その旨を表示します。
 
   ```text
   暗号の方式:
@@ -334,6 +335,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
   ```
 
 - **CA**: 管理画面の概要に、ルート CA・中間 CA の鍵の種類と署名方式、有効な証明書の鍵の種類ごとの枚数が出ます。
+  アカウントごと・証明書ごとの方式は `mtls-ca inventory` で一覧できます（[受け付ける方式を狭める](#受け付ける方式を狭めるalgorithms)）。
 
 ### 接続ごとの鍵交換（耐量子のハイブリッドか）
 
@@ -399,6 +401,50 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   mtls-ca・mtls-agent・`mtls` ライブラリは警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。mtls-ca・`mtls` ライブラリは起動時（設定を作るとき）、
   mtls-agent は起動時と設定を読み直したとき（`systemctl reload`）に確かめます。
   `hybrid` / `cnsa2` は方式を明示するので、GODEBUG の影響を受けません。
+
+### 受け付ける方式を狭める（`algorithms`）
+
+ある方式を止める（例: RSA の証明書や、P-256 のアカウント鍵を受け付けない）ときは、mtls-ca の `algorithms` で受け付ける方式を狭めます。
+既定は狭めません。設定では狭めることだけができます（受け付ける方式を広げるには、コードの変更が要ります）。
+
+| 設定 | 狭めるもの | 狭めたときに起きること |
+| --- | --- | --- |
+| `algorithms.cert_keys` | 発行する証明書の鍵の種類（`key_type` と同じ表記） | それ以外の `key_type` の mtls-agent は、次の更新で拒否される（`badPublicKey`）。今の証明書は期限まで使える |
+| `algorithms.account_algorithms` | ACME のアカウント鍵の署名方式（`ES256` / `ES384` / `RS256` / `EdDSA`） | それ以外のアカウント鍵の mtls-agent は、すべての要求が拒否される（`badSignatureAlgorithm`。既存のアカウントも） |
+
+止める方式を間違えると、多くのサーバが更新できなくなり、末端の証明書（既定 24 時間）が切れて通信が止まります。次の順に進めてください。
+
+1. **影響を確かめる。** mtls-ca を止めて、狭めた後の値を試します（設定はまだ変えない）。
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -affected
+   sudo systemctl start mtls-ca
+   ```
+
+   有効なアカウントと証明書のうち、拒否されるもの（`STATUS` が `拒否される`）が出ます。最後の行に件数が出ます。
+   `VALID_CERTS` が 0 のアカウントは、使われていない古いアカウントの可能性が高いです。
+2. **影響を受けるサーバの mtls-agent を先に移す。**
+   - 証明書の鍵: `key_type` を残す方式にして `sudo systemctl reload mtls-agent`（次の更新で入れ替わる。すぐ入れ替えるなら `mtls-agent renew -force`）。
+   - アカウント鍵: `account_key_type` を `ecdsa-p384` にして `sudo systemctl reload mtls-agent`。次に CA へつなぐときに新しい鍵で EAB を使って登録し直し、`account_key` を置き換えます。
+     このため、**EAB の HMAC 鍵（`eab.hmac_file` か環境変数）がその間だけ要ります**（無ければ今の鍵で続け、警告を出す）。EAB 鍵を取り消していれば、新しく発行します。
+     置き換えた後、古い鍵で古いアカウントを無効化します（CA がまだ古い方式を受け付けているうちに入れ替えるのは、このためです）。
+     無効化できなければ、古い鍵を `account_key` の隣の `.old` に残し、警告を出します（次に CA へつなぐときにまた試します）。
+   - mtls-agent 以外の ACME クライアント（lego・certbot など）は、それぞれの設定で鍵の種類を変え、登録し直します。
+3. **全サーバの入れ替えが済んだことを確かめます。** 各サーバの `mtls-agent check` で、`アカウント鍵:` の行（と証明書の鍵の種類）を確かめます。
+   そのうえで、もう一度 1. を行い、**影響が 0 件**になったことを確かめます（無効化したアカウントは一覧に出ません）。
+   残っているアカウントが入れ替え済みのサーバの古いアカウント（無効化に失敗したもの）や、もう使わないアカウントなら、CA の管理者が無効化します。
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <ACCOUNT の値>
+   sudo systemctl start mtls-ca
+   ```
+
+   無効化した古いアカウントの鍵（`account_key` の隣の `.old`）は、そのサーバで消します（CA が古い方式を受け付けていれば、mtls-agent が自分で消します）。
+4. **mtls-ca の `algorithms` を設定して再起動**します（起動時のログに `cert_keys`・`account_algorithms` が出ます）。問題があれば、設定を戻して再起動すれば元に戻ります。
+
+古いアカウントを無効化しないまま狭めると、設定を戻したときに古い鍵が再び使えるようになります。狭める前に 3. で整理してください。
 
 ## バックアップ
 

@@ -34,6 +34,12 @@ allowed_client_cidrs:
 #   cnsa2（ML-KEM-1024 だけ。多くのブラウザはつながらない / ML-KEM-1024 only; most browsers cannot connect）
 key_exchange: "default"
 
+# 受け付ける方式を狭める（既定は狭めない。狭める前に mtls-ca inventory で影響を確かめる）
+# / Narrow the accepted algorithms (not narrowed by default; check the impact with mtls-ca inventory first)
+# algorithms:
+#   cert_keys: ["ecdsa-p384", "ml-dsa-87"]      # 証明書の鍵 / certificate keys (same notation as key_type)
+#   account_algorithms: ["ES384"]               # アカウント鍵の署名 / account key signatures: ES256, ES384, RS256, EdDSA
+
 policy:
   # 発行してよいドメイン（自身とサブドメイン）/ Domains that may be issued (incl. subdomains)
   allowed_domains:
