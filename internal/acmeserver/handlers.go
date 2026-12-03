@@ -607,7 +607,7 @@ func parseCSR(der []byte, want, certKeys []string) (*x509.CertificateRequest, *p
 	if err := csr.CheckSignature(); err != nil {
 		return bad("%s", i18n.T("CSR の署名が不正", "invalid CSR signature"))
 	}
-	if err := pki.CheckAllowedKey(csr.PublicKey, certKeys); err != nil {
+	if err := pki.CheckAllowedKey(csr.PublicKey, certKeys, "algorithms.cert_keys"); err != nil {
 		return nil, newProblem(http.StatusBadRequest, "badPublicKey", "%v", err)
 	}
 	if len(csr.IPAddresses)+len(csr.EmailAddresses)+len(csr.URIs) != 0 {

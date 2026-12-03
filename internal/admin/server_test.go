@@ -96,7 +96,7 @@ func start(t *testing.T, mutate func(*config.CA)) *env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, 0, log); err != nil {
+		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, 0, nil, log); err != nil {
 			t.Fatal(err)
 		}
 	}

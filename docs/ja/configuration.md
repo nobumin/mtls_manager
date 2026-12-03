@@ -50,6 +50,7 @@
 | `key_exchange` | `"default"` | TLS の鍵交換の方針（ACME サーバと管理画面）。`default`（Go の既定）/ `hybrid`（耐量子のハイブリッド方式だけ）/ `cnsa2`（ML-KEM-1024 を使う方式だけ）。`hybrid` / `cnsa2` は TLS 1.3 だけ（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)） |
 | `algorithms.cert_keys` | `[]`（狭めない） | 発行する証明書の鍵の種類（mtls-agent の `key_type` と同じ表記）。指定すると、それ以外の鍵の CSR を拒否する。RSA は 2048 / 3072 / 4096 bit ちょうどのものだけが当てはまる。設定では狭めることだけができる（一覧に無い値・重複はエラー）。止める前に `mtls-ca inventory` で影響を確かめる（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)） |
 | `algorithms.account_algorithms` | `[]`（狭めない。`ES256` / `ES384` / `RS256` / `EdDSA`） | ACME のアカウント鍵の署名方式。指定すると、それ以外で署名した要求を、**既存のアカウントのものも**拒否する（そのアカウントの mtls-agent は更新できなくなる。先に mtls-agent の `account_key_type` を変える） |
+| `algorithms.partner_root_keys` | `[]`（狭めない） | 連携先のルート CA の鍵の種類（`cert_keys` と同じ表記。連携版を使うときだけ）。指定すると、それ以外の連携先は、連携情報・ルート CA の入れ替えの予告の取り込みを拒否し、**承認済みでも**トラストバンドルに入れない（各サーバが信頼しなくなる）。予告の署名は連携先の古いルートの鍵で行うので、その方式もこれで狭まる。先に連携先にルート CA の入れ替えを頼む |
 | `policy.allowed_domains` | （必須） | 発行してよいドメイン（そのドメイン自身とサブドメイン）。中間 CA の名前制約の範囲内であること |
 | `policy.max_names_per_order` | `10` | 1 枚の証明書に載せられる名前の上限（1〜100） |
 | `cert.validity` | `"24h"` | 発行する証明書の有効期間（10m〜90d）。中間 CA の期限で切り詰められる。切り詰めた結果がこの値の半分を下回る場合は発行を拒否する（中間 CA を更新する合図） |
@@ -98,7 +99,7 @@
 ```sh
 mtls-ca certs  -config /etc/mtls-ca/config.yaml [-all]               # 発行済みの証明書の一覧（状態: 有効・失効・期限切れ・未完了）
 mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
-mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-account-algorithms ES384] [-affected]
+mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-account-algorithms ES384] [-partner-root-keys ecdsa-p384] [-affected]
                                                                      # 有効なアカウント・証明書の暗号の方式と、狭めたときに影響を受けるもの
 mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <アカウントの ID>
                                                                      # アカウントを無効化する（以後の要求を拒否。発行済みの証明書は失効させない）

@@ -214,7 +214,7 @@ func TestBundleSignAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder, err := federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	builder, err := federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestBuilderRejectsMLDSAIntermediate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	_, err = federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "ML-DSA") {
 		t.Fatalf("ML-DSA の中間 CA を受け入れた: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestBuilderRejectsMLDSARoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	_, err = federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "ML-DSA") {
 		t.Fatalf("ML-DSA のルート CA を受け入れた: %v", err)
 	}

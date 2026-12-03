@@ -140,6 +140,9 @@ func (s *Server) handleFedImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, root, err := federation.ParseRecord([]byte(r.PostForm.Get("record")))
+	if err == nil {
+		err = federation.CheckRootKey(root, s.fed.RootKeys())
+	}
 	if err != nil {
 		s.fail(w, r, "federation", http.StatusBadRequest, err.Error())
 		return
@@ -313,7 +316,7 @@ func (s *Server) handleFedAnnounce(w http.ResponseWriter, r *http.Request) {
 	}
 	compact := strings.TrimSpace(r.PostForm.Get("announcement"))
 	if err := s.fedUpdate(func(f *federation.File) error {
-		return f.ImportAnnouncement(id, compact, s.fed.OwnRoots(), federation.ByAdmin(admin), time.Now())
+		return f.ImportAnnouncement(id, compact, s.fed.OwnRoots(), s.fed.RootKeys(), federation.ByAdmin(admin), time.Now())
 	}); err != nil {
 		s.log.Warn(i18n.T("管理画面: ルート CA の入れ替えの予告を取り込めない", "admin UI: cannot import a root CA rotation announcement"), "category", "audit", "admin", admin, "partner", id, "err", err)
 		s.fail(w, r, "federation", http.StatusBadRequest, i18n.T("予告を取り込めない: ", "cannot import the announcement: ")+err.Error())

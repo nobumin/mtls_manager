@@ -174,7 +174,7 @@ func run(configPath string) error {
 	}
 	log.Info(i18n.T("mtls-ca を起動した", "mtls-ca started"), "version", version.Version, "listen", cfg.Listen, "directory", cfg.ExternalURL+"/acme/directory",
 		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D(),
-		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms)
+		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms, "partner_root_keys", cfg.Algorithms.PartnerRootKeys)
 
 	select {
 	case err := <-errc:
@@ -247,7 +247,7 @@ func newFederation(cfg *config.CA, iss *pki.Issuer, log *slog.Logger) (*federati
 	if err != nil {
 		return nil, fmt.Errorf("federation.file: %w", err)
 	}
-	b, err := federation.NewBuilder(st, iss.Cert, iss.Key, roots, cfg.Federation.BundleValidity.D(), log)
+	b, err := federation.NewBuilder(st, iss.Cert, iss.Key, roots, cfg.Federation.BundleValidity.D(), cfg.Algorithms.PartnerRootKeys, log)
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("連携版を使えない: %w", "cannot enable federation: %w"), err)
 	}

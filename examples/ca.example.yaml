@@ -39,6 +39,7 @@ key_exchange: "default"
 # algorithms:
 #   cert_keys: ["ecdsa-p384", "ml-dsa-87"]      # 証明書の鍵 / certificate keys (same notation as key_type)
 #   account_algorithms: ["ES384"]               # アカウント鍵の署名 / account key signatures: ES256, ES384, RS256, EdDSA
+#   partner_root_keys: ["ecdsa-p384"]           # 連携先のルート CA の鍵（連携版）/ partners' root CA keys (federation)
 
 policy:
   # 発行してよいドメイン（自身とサブドメイン）/ Domains that may be issued (incl. subdomains)

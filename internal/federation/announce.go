@@ -144,7 +144,8 @@ func VerifyAnnouncement(compact string, oldRoot *x509.Certificate, now time.Time
 // 有効な連携先だけが対象で、署名はいま信頼している（承認済みの）ルート CA で確かめる。
 // ownRoots は自分のルート CA（CAFile。入れ替え中は新旧の 2 つ）で、新しいルートがこれと同じ予告は拒否する。
 // 次のルートがすでにある（承認待ち・承認済み）ときも拒否する（黙って置き換えない。先に取り消す）。
-func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certificate, by Actor, now time.Time) error {
+// rootKeys は受け付ける連携先のルート CA の鍵の種類（CA の algorithms.partner_root_keys。空なら狭めない）。
+func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certificate, rootKeys []string, by Actor, now time.Time) error {
 	if len(ownRoots) == 0 {
 		return errors.New(i18n.T("自分のルート CA が無い", "own root CA is missing"))
 	}
@@ -165,6 +166,9 @@ func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certifica
 	a, newRoot, err := VerifyAnnouncement(compact, oldRoot, now)
 	if err != nil {
 		return err
+	}
+	if err := CheckRootKey(newRoot, rootKeys); err != nil {
+		return fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
 	}
 	for _, own := range ownRoots {
 		if own.Equal(newRoot) {
