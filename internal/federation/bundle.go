@@ -98,7 +98,13 @@ type VerifyOptions struct {
 var signingAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.RS256, jose.PS256, jose.EdDSA}
 
 func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
-	switch k := key.Public().(type) {
+	return algForPublic(key.Public())
+}
+
+// algForPublic は、公開鍵の種類から連携版の署名（JWS）のアルゴリズムを返す。署名できない鍵の種類ならエラー。
+// 中間 CA（トラストバンドル）とルート CA（入れ替えの予告）の両方の確認に使う。
+func algForPublic(pub crypto.PublicKey) (jose.SignatureAlgorithm, error) {
+	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
 		switch k.Curve {
 		case elliptic.P256():
@@ -113,11 +119,11 @@ func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
 	case ed25519.PublicKey:
 		return jose.EdDSA, nil
 	}
-	if _, ok := key.Public().(*mldsa.PublicKey); ok {
+	if _, ok := pub.(*mldsa.PublicKey); ok {
 		// JWS（go-jose）が ML-DSA に対応するまでは署名できない（#19）。
 		return "", errors.New(i18n.T("連携版の署名（トラストバンドル・ルート CA の入れ替えの予告）は、まだ ML-DSA の鍵に対応していない（JWS のライブラリの対応待ち）。連携版を使う間は、中間 CA・ルート CA に従来の方式の鍵を使う", "federation signatures (trust bundles and root CA rotation announcements) do not support ML-DSA keys yet (waiting for the JWS library); use a classical key for the intermediate and root CAs while using federation"))
 	}
-	return "", errors.New(i18n.T("中間 CA の鍵の種類に対応していない", "unsupported intermediate CA key type"))
+	return "", errors.New(i18n.T("連携版の署名に対応していない鍵の種類", "unsupported key type for federation signatures"))
 }
 
 // Sign はバンドルに中間 CA の鍵で署名する（x5c に中間 CA の証明書を入れる）。
@@ -298,6 +304,12 @@ func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoo
 	// 署名できない鍵なら、起動の時点で止める（最初のバンドルを作るときまで気づけないため）。
 	if _, err := algFor(key); err != nil {
 		return nil, err
+	}
+	// ルート CA も確かめる（次のルート CA の入れ替えの予告には、今のルート CA の鍵で署名するため）。
+	for _, r := range ownRoots {
+		if _, err := algForPublic(r.PublicKey); err != nil {
+			return nil, fmt.Errorf(i18n.T("ルート CA: %w", "root CA: %w"), err)
+		}
 	}
 	if log == nil {
 		log = slog.Default()

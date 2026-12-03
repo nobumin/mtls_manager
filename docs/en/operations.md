@@ -158,10 +158,13 @@ A larger number means stronger keys and larger certificates. The US CNSA 2.0 req
 
 | Peer / feature | ML-DSA certificates |
 | --- | --- |
-| Go applications (`mtls` library), mtls-agent, mtls-ca | Supported (Go 1.27) |
+| Go applications (`mtls` library), mtls-agent, mtls-ca | Supported (when built with Go 1.27 or later) |
 | nginx, curl and other OpenSSL-based software | Supported with **OpenSSL 3.5 or later** (verified with the Debian trixie builds of nginx 1.29 and curl 8.14, OpenSSL 3.5.5). Not supported with OpenSSL 3.0 (Debian bookworm, Ubuntu 24.04, etc.) |
-| Admin UI (browser) | The admin UI's server certificate is signed by the intermediate CA, so once the intermediate CA uses ML-DSA, browsers without ML-DSA support cannot open the admin UI. The same applies to the administrator certificate (`admin.p12`) |
-| Federation | **Not supported yet**. Signatures (JWS) on trust bundles and root CA rotation announcements do not support ML-DSA. An mtls-ca with federation enabled does not start if its intermediate CA uses ML-DSA |
+| ACME clients (lego, certbot, acme.sh, cert-manager, etc., and older mtls-agent) | The certificate of mtls-ca's ACME server is signed by the intermediate CA, so once the intermediate CA uses ML-DSA, clients without ML-DSA support cannot connect to the ACME server. **They cannot renew, and communication stops when the end-entity certificate (24 hours by default) expires**. Before step 3, update all of them to versions with support (built with Go 1.27 or later, or using OpenSSL 3.5 or later) |
+| TLS implementations not listed above (Go applications built with Go older than 1.27; Java, .NET, rustls, BoringSSL [Envoy etc.]) | Before moving, check that they verify ML-DSA certificates and support the TLS signature schemes (`mldsa44` / `mldsa65` / `mldsa87`) |
+| TLS 1.2 | **ML-DSA works only with TLS 1.3**. Peers limited to TLS 1.2 fail with errors that hide the cause, such as `remote error: tls: internal error`. If you allow TLS 1.2 with `mtls.Config.MinVersion` (TLS 1.3 by default) or nginx's `ssl_protocols`, check that peers can use TLS 1.3 |
+| Admin UI (browser) | The admin UI's server certificate is signed by the intermediate CA, so once the intermediate CA uses ML-DSA, browsers without ML-DSA support cannot open the admin UI. The same applies to the administrator certificate (`admin.p12`). If the administrator's `key_type` is ML-DSA, `openssl pkcs12 -export`, which creates `admin.p12`, also needs **OpenSSL 3.5 or later** (the playground's bookworm cannot create it; if you create it in `hooks.post_renew`, every renewal fails) |
+| Federation | **Not supported yet**. Signatures (JWS) on trust bundles and root CA rotation announcements do not support ML-DSA. **While using federation, use classical keys for both the root and intermediate CAs** (mtls-ca does not start if its root or intermediate CA uses ML-DSA, and `mtlsctl federation` does not create announcements of rotation to an ML-DSA root CA) |
 | ACME account keys | Stay ECDSA (JWS does not support ML-DSA). Forging an account key only allows issuance requests, limited to the names allowed by the EAB key, and the public key is only sent to the CA |
 
 - Size: a certificate is about 7 KB (under 1 KB with ECDSA), and a handshake exchanges 10 KB or more of extra data.
@@ -172,8 +175,9 @@ A larger number means stronger keys and larger certificates. The US CNSA 2.0 req
 Follow [Rotating the root CA](#rotating-the-root-ca) with these differences:
 
 1. In step 1, create the root CA with `-key-type ml-dsa-87` and the intermediate CA with `-key-type ml-dsa-65` (`ml-dsa-87` to match CNSA 2.0).
-2. In step 4, set `key_type` of every server to `ml-dsa-65` (or `ml-dsa-87`), then run `sudo systemctl reload mtls-agent`.
+2. After step 1 (before step 3), check against the table above that every server's ACME client and every peer support ML-DSA (the mtls-agent version with `mtls-agent version`, the OpenSSL version with `openssl version`).
 3. Once the intermediate CA is switched in step 3, browsers cannot open the admin UI (until they support ML-DSA). If you keep using the admin UI from a browser, check that your browser supports ML-DSA before step 3.
+4. In step 4, set `key_type` of every server to `ml-dsa-65` (or `ml-dsa-87`), then run `sudo systemctl reload mtls-agent`.
 
 Check the algorithms afterwards with the "Algorithms:" section of `mtls-agent check` and the admin UI overview ([Checking the algorithms in use](#checking-the-algorithms-in-use)).
 

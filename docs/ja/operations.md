@@ -158,10 +158,13 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 
 | 相手・機能 | ML-DSA の証明書 |
 | --- | --- |
-| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | 使える（Go 1.27） |
+| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | 使える（Go 1.27 以降でビルドしたもの） |
 | nginx・curl など OpenSSL を使うもの | **OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない |
-| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ |
-| 連携版 | **まだ使えない**。トラストバンドルとルート CA の入れ替えの予告の署名（JWS）が ML-DSA に対応していない。連携版を使う mtls-ca は、中間 CA が ML-DSA だと起動しない |
+| ACME クライアント（lego・certbot・acme.sh・cert-manager など、旧版の mtls-agent） | mtls-ca の ACME サーバの証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないクライアントは ACME サーバにつながらない。**証明書を更新できず、末端の証明書（既定 24 時間）が切れて通信が止まる**。手順 3 の前に、すべてを対応した版（Go 1.27 以降でビルドしたもの、または OpenSSL 3.5 以降を使うもの）にしておく |
+| 上の表に無い TLS の実装（Go 1.27 より前でビルドした Go のアプリ、Java・.NET・rustls・BoringSSL〔Envoy など〕など） | ML-DSA の証明書の検証と、TLS の署名方式（`mldsa44` / `mldsa65` / `mldsa87`）への対応を、移る前に確かめる |
+| TLS 1.2 | **ML-DSA は TLS 1.3 でしか使えない**。TLS 1.2 だけの相手とは、`remote error: tls: internal error` など原因の分かりにくいエラーでつながらない。`mtls.Config.MinVersion`（既定は TLS 1.3）や nginx の `ssl_protocols` で TLS 1.2 を許している場合は、相手が TLS 1.3 を使えることを確かめる |
+| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ。管理者の `key_type` を ML-DSA にするなら、`admin.p12` を作る `openssl pkcs12 -export` にも **OpenSSL 3.5 以降**が要る（playground の bookworm では作れない。`hooks.post_renew` で作っている場合は、更新のたびに失敗する） |
+| 連携版 | **まだ使えない**。トラストバンドルとルート CA の入れ替えの予告の署名（JWS）が ML-DSA に対応していない。**連携版を使う間は、ルート CA・中間 CA とも従来の方式の鍵**にする（mtls-ca は、ルート CA か中間 CA が ML-DSA だと起動しない。`mtlsctl federation` は ML-DSA のルート CA への入れ替えの予告を作らない） |
 | ACME のアカウント鍵 | ECDSA のまま（JWS が ML-DSA に対応していない）。アカウント鍵で偽造できるのは発行の要求で、EAB 鍵で許可された名前の範囲に限られる。公開鍵は CA にしか渡らない |
 
 - 大きさ: 証明書 1 枚が約 7 KB（ECDSA は 1 KB 未満）になり、握手でやり取りするデータが 10 KB 以上増えます。
@@ -172,8 +175,9 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 [ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。違いは次のとおりです。
 
 1. 手順 1 で、ルート CA を `-key-type ml-dsa-87`、中間 CA を `-key-type ml-dsa-65`（CNSA 2.0 に合わせるなら `ml-dsa-87`）で作る。
-2. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
+2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる（mtls-agent の版は `mtls-agent version`、OpenSSL の版は `openssl version`）。
 3. 手順 3 で中間 CA を切り替えると、管理画面はブラウザから開けなくなる（ブラウザが ML-DSA に対応するまで）。管理画面をブラウザで使い続ける場合は、使うブラウザの対応を確かめてから手順 3 に進む。
+4. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
 
 移った後の方式は、`mtls-agent check` の「暗号の方式:」と管理画面の概要で確かめられます（[使っている暗号の方式を確かめる](#使っている暗号の方式を確かめる)）。
 

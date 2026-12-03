@@ -52,6 +52,10 @@ func NewAnnouncement(oldRoot, newRoot *x509.Certificate, domains []string, switc
 	if err := CheckRoot(newRoot); err != nil {
 		return nil, fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
 	}
+	// 新しいルート CA の鍵では、その次の入れ替えの予告に署名する。署名できない鍵なら、予告を作る時点で止める。
+	if _, err := algForPublic(newRoot.PublicKey); err != nil {
+		return nil, fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
+	}
 	if oldRoot.Equal(newRoot) {
 		return nil, errors.New(i18n.T("新しいルート CA が古いものと同じ", "the new root CA is the same as the old one"))
 	}
