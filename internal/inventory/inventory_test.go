@@ -96,9 +96,10 @@ func TestBuildPartners(t *testing.T) {
 		{ID: "a-new", State: federation.StateActive, RootCert: p384},
 		{ID: "b-rotating", State: federation.StateActive, RootCert: p256, NextRootCert: p384},
 		{ID: "c-stopped", State: federation.StateSuspended, RootCert: p256},
+		{ID: "e-next-bad", State: federation.StateActive, RootCert: p384, NextRootCert: p256},
 	}
 	rows := BuildPartners(partners, Policy{PartnerRootKeys: []string{pki.KeyECDSAP384}})
-	want := map[string]bool{"a-new": false, "b-rotating": true, "c-stopped": false, "d-old": true}
+	want := map[string]bool{"a-new": false, "b-rotating": true, "c-stopped": false, "d-old": true, "e-next-bad": false}
 	if len(rows) != len(want) || rows[0].ID != "a-new" {
 		t.Fatalf("行: %+v", rows)
 	}
@@ -117,5 +118,22 @@ func TestBuildPartners(t *testing.T) {
 		if r.Rejected {
 			t.Errorf("狭めていないのに拒否: %+v", r)
 		}
+	}
+}
+
+// 次のルートだけが範囲外なら、連携先は拒否せず、次のルートだけを外す。
+func TestBuildPartnersNextOnly(t *testing.T) {
+	p256 := string(pki.EncodeCertsPEM(testca.NewIssuer(t, "b.example.net").Root))
+	p384Iss, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyECDSAP384, pki.KeyECDSAP384, "c.example.net")
+	p384 := string(pki.EncodeCertsPEM(p384Iss.Root))
+	rows := BuildPartners([]federation.Partner{
+		{ID: "e-next-bad", State: federation.StateActive, RootCert: p384, NextRootCert: p256},
+		{ID: "f-stopped", State: federation.StateSuspended, RootCert: p384, NextRootCert: p256},
+	}, Policy{PartnerRootKeys: []string{pki.KeyECDSAP384}})
+	if rows[0].Rejected || !rows[0].NextRejected || rows[1].NextRejected {
+		t.Fatalf("%+v", rows)
+	}
+	if r := (Report{Partners: rows}); r.RejectedPartners() != 0 || r.NextRejectedPartners() != 1 {
+		t.Errorf("件数: %d %d", r.RejectedPartners(), r.NextRejectedPartners())
 	}
 }

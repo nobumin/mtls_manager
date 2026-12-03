@@ -341,9 +341,9 @@ func (s *Server) handleFedNext(action string) http.HandlerFunc {
 		err := s.fedUpdate(func(f *federation.File) error {
 			switch action {
 			case "approve-next":
-				return f.ApproveNext(id, actor, now)
+				return f.ApproveNext(id, s.fed.RootKeys(), actor, now)
 			case "retire-root":
-				return f.RetireRoot(id, actor, now)
+				return f.RetireRoot(id, s.fed.RootKeys(), actor, now)
 			default:
 				return f.CancelNext(id, actor, now)
 			}

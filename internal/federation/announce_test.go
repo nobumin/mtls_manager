@@ -51,7 +51,7 @@ func TestRootRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err == nil {
+	if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err == nil {
 		t.Error("予告の前に次のルートを承認できた")
 	}
 	if err := f.ImportAnnouncement("b-corp", compact, own, nil, federation.ByCLI("carol"), now); err != nil {
@@ -66,14 +66,14 @@ func TestRootRotation(t *testing.T) {
 	if v := buildAndVerify(t, f, a1); len(v.Partners[0].Roots) != 1 {
 		t.Errorf("承認待ちの次のルートがバンドルに入った: %d", len(v.Partners[0].Roots))
 	}
-	if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err != nil {
+	if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	v := buildAndVerify(t, f, a1)
 	if roots := v.Partners[0].Roots; len(roots) != 2 || !roots[0].Equal(oldB.Root) || !roots[1].Equal(newB.Root) {
 		t.Fatalf("新旧の両方のルートがバンドルに入っていない: %d", len(roots))
 	}
-	if err := f.RetireRoot("b-corp", federation.ByCLI("carol"), now); err != nil {
+	if err := f.RetireRoot("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 		t.Fatal(err)
 	}
 	p = f.Find("b-corp")
@@ -141,7 +141,7 @@ func TestAnnouncementRejected(t *testing.T) {
 			t.Fatal(err)
 		}
 		if approve {
-			if err := f.ApproveNext("b-corp", federation.ByCLI("carol"), now); err != nil {
+			if err := f.ApproveNext("b-corp", nil, federation.ByCLI("carol"), now); err != nil {
 				t.Fatal(err)
 			}
 		}

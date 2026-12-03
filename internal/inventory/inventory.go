@@ -135,9 +135,11 @@ type Partner struct {
 	// KeyType は今のルート CA の鍵の種類。NextKeyType は次のルート（入れ替えの予告で取り込んだもの。無ければ空）の鍵の種類。
 	KeyType     string
 	NextKeyType string
-	// Rejected は、Policy の下でこの連携先をトラストバンドルに入れない（承認待ちなら承認しても入らない）ことを表す。
+	// Rejected は、Policy の下で今のルートが受け付けられず、この連携先をトラストバンドルに入れないことを表す。
+	// NextRejected は、次のルートだけが受け付けられず、次のルートだけを外す（今のルートで続ける）ことを表す。
 	// 停止中の連携先は数えない（もともと信頼していない）。
-	Rejected bool
+	Rejected     bool
+	NextRejected bool
 }
 
 // RejectedPartners は、Policy の下でトラストバンドルに入らなくなる連携先の数。
@@ -151,14 +153,19 @@ func BuildPartners(partners []federation.Partner, p Policy) []Partner {
 	out := make([]Partner, 0, len(partners))
 	for _, fp := range partners {
 		row := Partner{ID: fp.ID, State: fp.State, KeyType: LeafKeyType([]byte(fp.RootCert))}
-		ok := allowed(row.KeyType)
+		counted := fp.State != federation.StateSuspended
+		row.Rejected = counted && !allowed(row.KeyType)
 		if fp.NextRootCert != "" {
 			row.NextKeyType = LeafKeyType([]byte(fp.NextRootCert))
-			ok = ok && allowed(row.NextKeyType)
+			row.NextRejected = counted && !row.Rejected && !allowed(row.NextKeyType)
 		}
-		row.Rejected = !ok && fp.State != federation.StateSuspended
 		out = append(out, row)
 	}
 	slices.SortFunc(out, func(a, b Partner) int { return strings.Compare(a.ID, b.ID) })
 	return out
+}
+
+// NextRejectedPartners は、Policy の下で次のルートだけを外す（今のルートで続ける）連携先の数。
+func (r Report) NextRejectedPartners() int {
+	return count(r.Partners, func(p Partner) bool { return p.NextRejected })
 }

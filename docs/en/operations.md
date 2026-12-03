@@ -411,7 +411,7 @@ Nothing is narrowed by default. The configuration can only narrow (accepting mor
 | --- | --- | --- |
 | `algorithms.cert_keys` | Key types of issued certificates (same notation as `key_type`) | mtls-agent with another `key_type` is rejected at its next renewal (`badPublicKey`). Current certificates stay usable until they expire |
 | `algorithms.account_algorithms` | Signature algorithms of ACME account keys (`ES256` / `ES384` / `RS256` / `EdDSA`) | mtls-agent with another account key has every request rejected (`badSignatureAlgorithm`, existing accounts included) |
-| `algorithms.partner_root_keys` | Key types of partners' root CAs (federation) | Partners with other key types are left out of the trust bundle and servers stop trusting them (approved partners included). Importing their federation record or announcement is also rejected |
+| `algorithms.partner_root_keys` | Key types of partners' root CAs (federation) | Partners whose current root has another key type are left out of the trust bundle and servers stop trusting them (approved partners included). If only the next root does, only the next root is left out. Importing their federation record or announcement and approving the next root are also rejected |
 
 Stopping the wrong algorithm leaves many servers unable to renew, and communication stops when the end-entity certificates (24 hours by default) expire. Proceed in this order.
 

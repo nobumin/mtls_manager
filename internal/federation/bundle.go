@@ -381,7 +381,12 @@ func (b *Builder) Current(now time.Time) (string, string, error) {
 		}
 		bp := BundlePartner{ID: p.ID, RootCert: p.RootCert, RootSHA256: p.RootSHA256, Domains: p.Domains, Expires: p.Expires}
 		if p.NextState == NextActive {
-			bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			// 次のルートだけが受け付けない鍵の種類なら、次のルートだけを外す（今のルートで通信を続ける）。
+			if err := checkNextRootKey(p.NextRootCert, b.rootKeys); err != nil {
+				b.log.Warn(i18n.T("連携先の次のルートをトラストバンドルに入れない", "not including a partner's next root in the trust bundle"), "category", "audit", "partner", p.ID, "reason", err.Error())
+			} else {
+				bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			}
 		}
 		if _, reason := checkPartner(bp, VerifyOptions{OwnRoots: b.ownRoots, OwnScope: b.ownScope, RootKeys: b.rootKeys, Now: now}, accepted); reason != "" {
 			b.log.Warn(i18n.T("連携先をトラストバンドルに入れない", "not including a partner in the trust bundle"), "category", "audit", "partner", p.ID, "reason", reason)

@@ -123,19 +123,23 @@ func printInventory(out io.Writer, r inventory.Report, p inventory.Policy, feder
 	w = tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PARTNER\tSTATE\tROOT_KEY\tNEXT_ROOT_KEY\tSTATUS")
 	for _, fp := range r.Partners {
-		if affected && !fp.Rejected {
+		if affected && !fp.Rejected && !fp.NextRejected {
 			continue
 		}
 		next := fp.NextKeyType
 		if next == "" {
 			next = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", fp.ID, fp.State, fp.KeyType, next, status(fp.Rejected))
+		st := status(fp.Rejected)
+		if fp.NextRejected {
+			st = i18n.T("次のルートを外す", "next root dropped")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", fp.ID, fp.State, fp.KeyType, next, st)
 	}
 	_ = w.Flush()
-	fmt.Fprintf(out, i18n.T("影響: 連携先 %d / %d 件（トラストバンドルに入らなくなり、各サーバが信頼しなくなる。連携先にルート CA の入れ替えを先に頼む）\n",
-		"Impact: %d / %d partners (left out of the trust bundle, so servers stop trusting them; ask the partner to rotate its root CA first)\n"),
-		r.RejectedPartners(), len(r.Partners))
+	fmt.Fprintf(out, i18n.T("影響: 連携先 %d / %d 件（今のルートが受け付けられず、トラストバンドルに入らなくなり、各サーバが信頼しなくなる。連携先にルート CA の入れ替えを先に頼む）、次のルートだけを外す連携先 %d 件（今のルートで続ける。次のルートは取り消す）\n",
+		"Impact: %d / %d partners (their current root is not accepted, so they are left out of the trust bundle and servers stop trusting them; ask the partner to rotate its root CA first), %d partners whose next root alone is dropped (they continue with the current root; cancel the next root)\n"),
+		r.RejectedPartners(), len(r.Partners), r.NextRejectedPartners())
 }
 
 // splitList はカンマ区切りの値を分ける（前後の空白は除く）。
