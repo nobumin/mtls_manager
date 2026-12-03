@@ -255,6 +255,9 @@ server {
     ssl_verify_client       on;
     ssl_verify_depth        2;
     ssl_protocols           TLSv1.2 TLSv1.3;
+    # If peers use key_exchange cnsa2, allow TLS 1.3 only and set the ML-KEM-1024 groups (OpenSSL 3.5 or later)
+    # ssl_protocols         TLSv1.3;
+    # ssl_ecdh_curve        SecP384r1MLKEM1024:MLKEM1024;
 
     location / {
         if ($mtls_allowed = 0) { return 403; }

@@ -44,6 +44,7 @@ import (
 
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/names"
+	"github.com/nobumin/mtls_manager/internal/pki"
 )
 
 // Config は mTLS の設定。
@@ -76,10 +77,19 @@ type Config struct {
 
 	// MinVersion は TLS の最低バージョン。既定 tls.VersionTLS13。
 	MinVersion uint16
+	// KeyExchange は TLS の鍵交換の方針（任意）。
+	//   ""（既定）/ "default" … Go の既定。耐量子のハイブリッド方式を優先し、相手が対応していなければ従来の方式に落ちる
+	//   "hybrid" … 耐量子のハイブリッド方式（X25519MLKEM768・SecP256r1MLKEM768・SecP384r1MLKEM1024）だけを使う
+	//   "cnsa2"  … CNSA 2.0 に合わせ、SecP384r1MLKEM1024 と MLKEM1024 だけを使う
+	// "hybrid" / "cnsa2" は TLS 1.3 だけで使えるので、MinVersion を TLS 1.2 にしたときはエラーになる。
+	// 返り値の tls.Config の CurvePreferences に入る（利用者が CurvePreferences を変えると、そちらが効く）。
+	KeyExchange string
 	// ReloadInterval は証明書ファイルの更新を確かめる間隔。既定 30 秒。
 	ReloadInterval time.Duration
 	// Logger は証明書の再読み込みの成否を記録する。nil なら slog.Default()。
 	Logger *slog.Logger
+
+	curves []tls.CurveID
 }
 
 func (c *Config) defaults() error {
@@ -97,6 +107,19 @@ func (c *Config) defaults() error {
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
+	}
+	curves, err := pki.KeyExchangeCurves(c.KeyExchange)
+	if err != nil {
+		return fmt.Errorf("mtls: %w", err)
+	}
+	if pki.RequiresTLS13(c.KeyExchange) && c.MinVersion < tls.VersionTLS13 {
+		return fmt.Errorf(i18n.T("mtls: KeyExchange %q は TLS 1.3 だけで使える（MinVersion を TLS 1.3 にする）", "mtls: KeyExchange %q works only with TLS 1.3 (set MinVersion to TLS 1.3)"), c.KeyExchange)
+	}
+	c.curves = curves
+	if curves == nil {
+		if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 {
+			c.Logger.Warn(i18n.T("mtls: GODEBUG で耐量子の鍵交換が外されている。相手によっては従来の方式でつながる", "mtls: post-quantum key exchange is disabled by GODEBUG; some connections fall back to classical key exchange"), "godebug", d)
+		}
 	}
 	norm := make([]string, 0, len(c.AllowedPeers))
 	for _, p := range c.AllowedPeers {
@@ -143,6 +166,7 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 		// チェーンの検証は VerifyConnection で行う（連携先のルートと範囲を、その時点のバンドルで確かめるため）。
 		return &tls.Config{
 			MinVersion:            c.MinVersion,
+			CurvePreferences:      c.curves,
 			ClientAuth:            tls.RequireAnyClientCert,
 			GetCertificate:        src.GetCertificate,
 			VerifyPeerCertificate: ts.verifyRaw(true),
@@ -158,6 +182,7 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 	}
 	return &tls.Config{
 		MinVersion:            c.MinVersion,
+		CurvePreferences:      c.curves,
 		ClientAuth:            tls.RequireAnyClientCert,
 		GetCertificate:        src.GetCertificate,
 		VerifyPeerCertificate: ca.verifyRaw(x509.ExtKeyUsageClientAuth),
@@ -203,6 +228,7 @@ func NewClientTLSConfig(c Config) (*tls.Config, error) {
 		// 標準の検証の代わりに、VerifyConnection でホスト名を含めて検証する（Go の推奨する方法）。
 		return &tls.Config{
 			MinVersion:            c.MinVersion,
+			CurvePreferences:      c.curves,
 			InsecureSkipVerify:    true,
 			GetClientCertificate:  src.GetClientCertificate,
 			VerifyPeerCertificate: ts.verifyRaw(false),
@@ -219,6 +245,7 @@ func NewClientTLSConfig(c Config) (*tls.Config, error) {
 	}
 	return &tls.Config{
 		MinVersion:            c.MinVersion,
+		CurvePreferences:      c.curves,
 		InsecureSkipVerify:    true,
 		GetClientCertificate:  src.GetClientCertificate,
 		VerifyPeerCertificate: ca.verifyRaw(x509.ExtKeyUsageServerAuth),

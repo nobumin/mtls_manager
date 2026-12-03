@@ -579,12 +579,16 @@ func trust(cfg *config.Agent) ([]*x509.Certificate, *x509.CertPool, *http.Client
 		}
 		pool.AddCert(r)
 	}
+	tc := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	if err := pki.ApplyKeyExchange(tc, cfg.KeyExchange); err != nil {
+		return nil, nil, nil, err
+	}
 	hc := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			// 社内の CA へ直接つなぐ（環境変数のプロキシを経由しない）。
 			Proxy:               nil,
-			TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			TLSClientConfig:     tc,
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
 	}
@@ -613,9 +617,21 @@ func (a *Agent) reload() {
 			a.mu.Lock()
 			a.cfg, a.roots, a.pool, a.http, a.client = cfg, roots, pool, hc, nil
 			a.mu.Unlock()
-			a.log.Info(i18n.T("設定を読み直した", "reloaded the configuration"), "roots", len(roots), "key_type", cfg.KeyType)
+			a.log.Info(i18n.T("設定を読み直した", "reloaded the configuration"), "roots", len(roots), "key_type", cfg.KeyType, "key_exchange", cfg.KeyExchange)
+			WarnKeyExchange(a.log, cfg)
 			return
 		}
 	}
 	a.log.Error(i18n.T("設定を読み直せない（直前の設定で続ける）", "cannot reload the configuration (continuing with the previous one)"), "err", err)
+}
+
+// WarnKeyExchange は、既定の鍵交換の方針（key_exchange: default）で GODEBUG が耐量子の鍵交換を外しているときに警告する
+// （明示した方針〔hybrid / cnsa2〕は GODEBUG の影響を受けない）。起動時と、設定を読み直したときに呼ぶ。
+func WarnKeyExchange(log *slog.Logger, cfg *config.Agent) {
+	if cfg.KeyExchange != pki.KeyExchangeDefault {
+		return
+	}
+	if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 {
+		log.Warn(i18n.T("GODEBUG で耐量子の鍵交換が外されている。CA へは従来の方式でつながる（外すのをやめるか、key_exchange を hybrid にする）", "post-quantum key exchange is disabled by GODEBUG; connections to the CA use classical key exchange (stop disabling it, or set key_exchange to hybrid)"), "godebug", d)
+	}
 }

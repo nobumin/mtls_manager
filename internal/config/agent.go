@@ -29,6 +29,9 @@ type Agent struct {
 	Names []string `yaml:"names"`
 	// KeyType は証明書の鍵の種類。既定 ecdsa-p256。
 	KeyType string `yaml:"key_type"`
+	// KeyExchange は CA（ACME サーバ）への接続の TLS の鍵交換の方針。"default"（既定。Go の既定）/ "hybrid"（耐量子のハイブリッド方式だけ）/
+	// "cnsa2"（ML-KEM-1024 を使う方式だけ）。"hybrid" / "cnsa2" では TLS 1.3 だけになる。
+	KeyExchange string `yaml:"key_exchange"`
 
 	Challenge AgentChallenge `yaml:"challenge"`
 	Output    AgentOutput    `yaml:"output"`
@@ -137,6 +140,12 @@ func (a *Agent) Complete() error {
 	}
 	if !slices.Contains(pki.KeyTypes, a.KeyType) {
 		return fmt.Errorf(i18n.T("key_type: 未対応の %q（%v）", "key_type: unsupported %q (%v)"), a.KeyType, pki.KeyTypes)
+	}
+	if a.KeyExchange == "" {
+		a.KeyExchange = pki.KeyExchangeDefault
+	}
+	if _, err := pki.KeyExchangeCurves(a.KeyExchange); err != nil {
+		return err
 	}
 
 	switch a.Challenge.Type {

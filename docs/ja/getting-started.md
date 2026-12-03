@@ -253,6 +253,9 @@ server {
     ssl_verify_client       on;
     ssl_verify_depth        2;
     ssl_protocols           TLSv1.2 TLSv1.3;
+    # 相手の key_exchange が cnsa2 なら、TLS 1.3 だけにして ML-KEM-1024 のグループを指定する（OpenSSL 3.5 以降）
+    # ssl_protocols         TLSv1.3;
+    # ssl_ecdh_curve        SecP384r1MLKEM1024:MLKEM1024;
 
     location / {
         if ($mtls_allowed = 0) { return 403; }

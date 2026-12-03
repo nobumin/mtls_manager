@@ -106,7 +106,9 @@ func run(path string) error {
 			}
 		}
 	}()
-	cfg.Log.NewLogger(os.Stderr).Info(i18n.T("mtls-agent を起動した", "mtls-agent started"), "version", version.Version, "names", cfg.Names, "ca", cfg.CAURL, "challenge", cfg.Challenge.Type)
+	logger := cfg.Log.NewLogger(os.Stderr)
+	logger.Info(i18n.T("mtls-agent を起動した", "mtls-agent started"), "version", version.Version, "names", cfg.Names, "ca", cfg.CAURL, "challenge", cfg.Challenge.Type)
+	agent.WarnKeyExchange(logger, cfg)
 	a.Run(ctx, renewNow)
 	return nil
 }

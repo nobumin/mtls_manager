@@ -131,13 +131,16 @@ func New(o Options) (*Server, error) {
 func (s *Server) TLSConfig(getCert func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config {
 	roots := x509.NewCertPool()
 	roots.AddCert(s.issuer.Root)
-	return &tls.Config{
+	c := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		GetCertificate:   getCert,
 		ClientAuth:       tls.RequireAndVerifyClientCert,
 		ClientCAs:        roots,
 		VerifyConnection: mtls.VerifyPeer(s.cfg.Admin.AllowedClients),
 	}
+	// 方針は設定の読み込み（config.CA.Complete）で確かめ済み。
+	_ = pki.ApplyKeyExchange(c, s.cfg.KeyExchange)
+	return c
 }
 
 // Handler は HTTP ハンドラを返す。
