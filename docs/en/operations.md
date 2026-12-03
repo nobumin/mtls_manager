@@ -325,6 +325,7 @@ Before replacing an algorithm, check which certificates and connections use whic
 
 - **On each server**: `mtls-agent check` shows the key type, signature algorithm and expiry of the end-entity certificate, the intermediate CA that issued it, and the trusted root CAs.
   When the configured `key_type` differs from the current certificate's key, it says so (the key switches at the next renewal).
+  It also shows the type and signature algorithm of the ACME account key (`Account key: ecdsa-p256 (ACME signature ES256)`), and says so when it differs from the configured `account_key_type`.
 
   ```text
   Algorithms:
@@ -334,6 +335,7 @@ Before replacing an algorithm, check which certificates and connections use whic
   ```
 
 - **On the CA**: the admin UI overview shows the key type and signature algorithm of the root and intermediate CAs, and the number of valid certificates per key type.
+  `mtls-ca inventory` lists the algorithms per account and per certificate ([Narrowing accepted algorithms](#narrowing-accepted-algorithms-algorithms)).
 
 ### Key exchange per connection (post-quantum hybrid or not)
 
@@ -399,6 +401,40 @@ Move in stages: `default` → `hybrid` → `cnsa2` (switching straight to `cnsa2
   mtls-ca, mtls-agent and the `mtls` library log a warning ("post-quantum key exchange is disabled by GODEBUG"). mtls-ca and the `mtls` library check at startup (when creating the configuration);
   mtls-agent checks at startup and when it reloads its configuration (`systemctl reload`).
   `hybrid` / `cnsa2` list the methods explicitly, so GODEBUG does not affect them.
+
+### Narrowing accepted algorithms (`algorithms`)
+
+To stop an algorithm (for example, no longer accept RSA certificates or P-256 account keys), narrow what mtls-ca accepts with `algorithms`.
+Nothing is narrowed by default. The configuration can only narrow (accepting more algorithms requires a code change).
+
+| Setting | What it narrows | What happens after narrowing |
+| --- | --- | --- |
+| `algorithms.cert_keys` | Key types of issued certificates (same notation as `key_type`) | mtls-agent with another `key_type` is rejected at its next renewal (`badPublicKey`). Current certificates stay usable until they expire |
+| `algorithms.account_algorithms` | Signature algorithms of ACME account keys (`ES256` / `ES384` / `RS256` / `EdDSA`) | mtls-agent with another account key has every request rejected (`badSignatureAlgorithm`, existing accounts included) |
+
+Stopping the wrong algorithm leaves many servers unable to renew, and communication stops when the end-entity certificates (24 hours by default) expire. Proceed in this order.
+
+1. **Check the impact.** Stop mtls-ca and try the narrowed values (do not change the configuration yet).
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -affected
+   sudo systemctl start mtls-ca
+   ```
+
+   The valid accounts and certificates that would be rejected (`STATUS` is `rejected`) are listed, with the counts on the last line.
+   Accounts with `VALID_CERTS` 0 are most likely unused old accounts (such as the old key after re-registering with a new `account_key_type`).
+2. **Move the affected servers' mtls-agent first.**
+   - Certificate keys: set `key_type` to a remaining algorithm and run `sudo systemctl reload mtls-agent` (it switches at the next renewal; run `mtls-agent renew -force` to switch now).
+   - Account keys: set `account_key_type` to `ecdsa-p384` and run `sudo systemctl reload mtls-agent`. The next connection to the CA registers a new key again with EAB and replaces `account_key`.
+     **This needs the EAB HMAC key (`eab.hmac_file` or the environment variable) for that time** (without it, the current key is kept and a warning is logged). If the EAB key was revoked, issue a new one.
+     Check the `Account key:` line of `mtls-agent check`.
+   - For ACME clients other than mtls-agent (lego, certbot, etc.), change the key type in their own configuration and register again.
+3. **Repeat step 1 and confirm the impact is 0.**
+4. **Set `algorithms` on mtls-ca and restart it** (the startup log shows `cert_keys` and `account_algorithms`). If something goes wrong, revert the setting and restart.
+
+After an account key is registered again, the old account stays on the CA (`mtls-ca inventory` lists it with 0 valid certificates). It is harmless,
+and once `account_algorithms` is narrowed, the old key can do nothing.
 
 ## Backup
 

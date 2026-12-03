@@ -355,6 +355,18 @@ AG-09・AG-10 が終わったら、壊した設定を消します: `sudo rm /etc
 | --- | --- | --- | --- |
 | AG-12 | `sudo systemctl stop mtls-ca` → `sudo systemctl reload mtls-agent@app1` → `journalctl -u mtls-agent@app1 -n 2 --no-pager` → `sudo systemctl start mtls-ca` → 1 分ほど待って `journalctl -u mtls-agent@app1 -n 3 --no-pager` | 止めている間は「証明書を取得できない（再試行する）… connection refused … retry_in=…」。CA を起動すると、再試行で「証明書を更新した」。この間も手元の証明書はそのまま使える | |
 
+### 受け付ける方式を狭める（AG-13〜AG-16）
+
+CA が受け付けるアカウント鍵の署名方式を ES384 に狭め、app2 のアカウント鍵を P-384 に移します。
+AG-14〜AG-16 は続けて行ってください（その間、web1・app1 は P-256 のアカウント鍵なので更新できません）。
+
+| ID | 手順 | 期待結果 | 結果 |
+| --- | --- | --- | --- |
+| AG-13 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -account-algorithms ES384` → `sudo systemctl start mtls-ca` | `受け付ける方式: cert_keys=（狭めない） account_algorithms=ES384`。web1・app1・app2 のアカウントが `KEY` `ecdsa-p256`・`ALG` `ES256`・`STATUS` `拒否される`、証明書はすべて `OK`。最後の行が `影響: アカウント 3 / 3 件 …、証明書 0 / …`（証明書の数は、それまでの更新の回数で変わる） | |
+| AG-14 | `/etc/mtls-ca/config.yaml` の末尾に `algorithms: {account_algorithms: ["ES384"]}` を足して `sudo systemctl restart mtls-ca` → `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` | 起動のログに `account_algorithms=[ES384]`。`renew` は `badSignatureAlgorithm` で失敗し、終了コード 1 | |
+| AG-15 | `/etc/mtls-agent-app2/config.yaml` に `account_key_type: "ecdsa-p384"` を足して `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | 「アカウント鍵を入れ替え、CA に登録し直した from=ecdsa-p256 to=ecdsa-p384」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p384（ACME の署名 ES384）` | |
+| AG-16 | `/etc/mtls-ca/config.yaml` から `algorithms` の行を消して `sudo systemctl restart mtls-ca` → `sudo systemctl reload mtls-agent@web1` → `journalctl -u mtls-agent@web1 -n 3 --no-pager` | web1 は「証明書を更新した」（狭めるのをやめると元に戻る） | |
+
 ## 4. アプリへの組み込み
 
 ### Go のアプリ（`mtls` ライブラリ）
@@ -443,7 +455,7 @@ Go のサーバの例を動かした端末は Ctrl+C で止めます。
 | 区分 | 項目 | 合格 | 不合格 | 備考 |
 | --- | --- | --- | --- | --- |
 | 2. CA サーバ | CA-01〜CA-12 | | | |
-| 3. mtls-agent | AG-01〜AG-12 | | | |
+| 3. mtls-agent | AG-01〜AG-16 | | | |
 | 4. アプリへの組み込み | AP-01〜AP-12 | | | |
 | 5. 失効と EAB 鍵の取り消し | RV-01〜RV-07 | | | |
 

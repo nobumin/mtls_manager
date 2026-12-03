@@ -152,6 +152,15 @@ func check(path string) error {
 			fmt.Printf(i18n.T("  設定の key_type は %s（次の更新で入れ替わる）\n", "  key_type in the configuration is %s (switches at the next renewal)\n"), a.Config().KeyType)
 		}
 	}
+	if t, alg, err := a.AccountKeyInfo(); err != nil {
+		fmt.Println(i18n.T("アカウント鍵: 読めない –", "Account key: unreadable –"), err)
+		bad = true
+	} else if t != "" {
+		fmt.Printf(i18n.T("アカウント鍵: %s（ACME の署名 %s）\n", "Account key: %s (ACME signature %s)\n"), t, alg)
+		if t != a.Config().AccountKeyType {
+			fmt.Printf(i18n.T("  設定の account_key_type は %s（次に CA へつなぐときに入れ替わる）\n", "  account_key_type in the configuration is %s (switches the next time the agent connects to the CA)\n"), a.Config().AccountKeyType)
+		}
+	}
 	if st.NeedsRenewal() {
 		fmt.Println(i18n.T("状態:       更新が必要 –", "Status:      renewal needed –"), st.Reason)
 		bad = true

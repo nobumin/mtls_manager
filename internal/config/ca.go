@@ -44,6 +44,9 @@ type CA struct {
 	// "cnsa2"（ML-KEM-1024 を使う方式だけ）。"hybrid" / "cnsa2" では TLS 1.3 だけになる。
 	KeyExchange string `yaml:"key_exchange"`
 
+	// Algorithms は受け付ける暗号の方式。既定（空）は狭めない。設定では狭めることだけができる。
+	Algorithms CAAlgorithms `yaml:"algorithms"`
+
 	Policy     CAPolicy     `yaml:"policy"`
 	Cert       CACert       `yaml:"cert"`
 	Challenge  CAChallenge  `yaml:"challenge"`
@@ -92,6 +95,16 @@ type CAPolicy struct {
 	AllowedDomains []string `yaml:"allowed_domains"`
 	// MaxNamesPerOrder は 1 枚の証明書に載せられる名前の上限。既定 10。
 	MaxNamesPerOrder int `yaml:"max_names_per_order"`
+}
+
+// CAAlgorithms は CA が受け付ける暗号の方式。空の項目は狭めない（コードの既定のまま）。
+// 方式を止める前に、mtls-ca inventory で影響を受けるアカウントと証明書を確かめる。
+type CAAlgorithms struct {
+	// CertKeys は発行する証明書の鍵の種類（mtls-agent の key_type と同じ表記）。CSR の鍵がこれ以外なら拒否する。
+	CertKeys []string `yaml:"cert_keys"`
+	// AccountAlgorithms は ACME のアカウント鍵の署名方式（ES256 / ES384 / RS256 / EdDSA）。これ以外で署名した要求は、
+	// 既存のアカウントのものも拒否する。
+	AccountAlgorithms []string `yaml:"account_algorithms"`
 }
 
 // CACert は発行する証明書の条件。
@@ -180,6 +193,12 @@ func (c *CA) Complete() error {
 		c.KeyExchange = pki.KeyExchangeDefault
 	}
 	if _, err := pki.KeyExchangeCurves(c.KeyExchange); err != nil {
+		return err
+	}
+	if err := pki.ValidateSubset("algorithms.cert_keys", c.Algorithms.CertKeys, pki.KeyTypes); err != nil {
+		return err
+	}
+	if err := pki.ValidateSubset("algorithms.account_algorithms", c.Algorithms.AccountAlgorithms, pki.AccountAlgorithms); err != nil {
 		return err
 	}
 

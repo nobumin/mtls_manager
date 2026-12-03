@@ -20,7 +20,7 @@ import (
 // （開けなければ store.Open が「別の mtls-ca が動いていないか」を示すエラーを返す）ので、
 // 実行前に mtls-ca を止める（数秒で済む）。
 
-func openDB(args []string, name string, extra func(*flag.FlagSet)) (*store.DB, error) {
+func openDB(args []string, name string, extra func(*flag.FlagSet)) (*config.CA, *store.DB, error) {
 	fs := flag.NewFlagSet("mtls-ca "+name, flag.ExitOnError)
 	configPath := fs.String("config", "/etc/mtls-ca/config.yaml", i18n.T("設定ファイル", "configuration file"))
 	if extra != nil {
@@ -29,18 +29,18 @@ func openDB(args []string, name string, extra func(*flag.FlagSet)) (*store.DB, e
 	_ = fs.Parse(args)
 	cfg, err := config.LoadCA(*configPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	db, err := store.Open(cfg.DataDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return db, nil
+	return cfg, db, nil
 }
 
 func listCerts(args []string) error {
 	var all bool
-	db, err := openDB(args, "certs", func(fs *flag.FlagSet) {
+	_, db, err := openDB(args, "certs", func(fs *flag.FlagSet) {
 		fs.BoolVar(&all, "all", false, i18n.T("期限切れも表示する", "also show expired certificates"))
 	})
 	if err != nil {
@@ -77,7 +77,7 @@ func listCerts(args []string) error {
 func revokeCert(args []string) error {
 	var serial string
 	var reason int
-	db, err := openDB(args, "revoke", func(fs *flag.FlagSet) {
+	_, db, err := openDB(args, "revoke", func(fs *flag.FlagSet) {
 		fs.StringVar(&serial, "serial", "", i18n.T("失効させる証明書のシリアル（16 進。mtls-ca certs で確認）", "serial of the certificate to revoke (hex; see mtls-ca certs)"))
 		fs.IntVar(&reason, "reason", 0, i18n.T("失効理由（0: 指定なし, 1: 鍵の漏えい, 3: 所属の変更, 4: 置き換え, 5: 運用停止）", "revocation reason (0: unspecified, 1: key compromise, 3: affiliation changed, 4: superseded, 5: cessation of operation)"))
 	})

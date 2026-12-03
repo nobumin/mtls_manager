@@ -3,6 +3,7 @@
 //	mtls-ca -config /etc/mtls-ca/config.yaml                 CA を起動する
 //	mtls-ca certs  -config ... [-all]                        発行済みの証明書を一覧する（CA を止めて実行）
 //	mtls-ca revoke -config ... -serial HEX [-reason N]       証明書を失効させる（CA を止めて実行）
+//	mtls-ca inventory -config ... [-affected]                 使っている暗号の方式と、狭めたときの影響を一覧する（CA を止めて実行）
 package main
 
 import (
@@ -32,8 +33,9 @@ import (
 )
 
 var adminCommands = map[string]func([]string) error{
-	"certs":  listCerts,
-	"revoke": revokeCert,
+	"certs":     listCerts,
+	"revoke":    revokeCert,
+	"inventory": showInventory,
 }
 
 func main() {
@@ -169,7 +171,8 @@ func run(configPath string) error {
 		}
 	}
 	log.Info(i18n.T("mtls-ca を起動した", "mtls-ca started"), "version", version.Version, "listen", cfg.Listen, "directory", cfg.ExternalURL+"/acme/directory",
-		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D())
+		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D(),
+		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms)
 
 	select {
 	case err := <-errc:

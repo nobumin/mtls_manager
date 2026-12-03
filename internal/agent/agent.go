@@ -220,6 +220,15 @@ func (a *Agent) acmeClient(ctx context.Context) (*acme.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t := pki.KeyTypeOf(key.Public()); t != a.cfg.AccountKeyType {
+		// 設定の account_key_type と違えば、新しい鍵で登録し直す。できなければ今の鍵で続ける（CA がまだ受け付けていれば動く）。
+		if nk, rerr := a.replaceAccountKey(ctx, t); rerr != nil {
+			a.log.Warn(i18n.T("アカウント鍵を account_key_type に入れ替えられない（今の鍵で続ける）", "cannot replace the account key with account_key_type (continuing with the current key)"),
+				"current", t, "account_key_type", a.cfg.AccountKeyType, "err", rerr)
+		} else {
+			key = nk
+		}
+	}
 	c := &acme.Client{Key: key, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
 	_, err = c.GetReg(ctx, "")
 	if errors.Is(err, acme.ErrNoAccount) {
@@ -253,7 +262,7 @@ func (a *Agent) accountKey() (crypto.Signer, error) {
 	if err := os.MkdirAll(filepath.Dir(a.cfg.AccountKey), 0o700); err != nil {
 		return nil, err
 	}
-	key, err = pki.GenerateKey(pki.KeyECDSAP256)
+	key, err = pki.GenerateKey(a.cfg.AccountKeyType)
 	if err != nil {
 		return nil, err
 	}
@@ -261,6 +270,34 @@ func (a *Agent) accountKey() (crypto.Signer, error) {
 		return nil, fmt.Errorf("account_key: %w", err)
 	}
 	a.log.Info(i18n.T("アカウント鍵を作成した", "created the account key"), "path", a.cfg.AccountKey)
+	return key, nil
+}
+
+// replaceAccountKey は account_key_type の新しい鍵を作り、EAB で CA に登録してから account_key を置き換える
+// （登録できるまで今の鍵ファイルは変えない）。古いアカウントは CA に残る（mtls-ca inventory で確かめられる）。
+func (a *Agent) replaceAccountKey(ctx context.Context, current string) (crypto.Signer, error) {
+	hmacKey, err := a.eabHMAC()
+	if err != nil {
+		return nil, err
+	}
+	key, err := pki.GenerateKey(a.cfg.AccountKeyType)
+	if err != nil {
+		return nil, err
+	}
+	c := &acme.Client{Key: key, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
+	_, err = c.Register(ctx, &acme.Account{ExternalAccountBinding: &acme.ExternalAccountBinding{KID: a.cfg.EAB.KID, Key: hmacKey}}, acme.AcceptTOS)
+	if err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+		return nil, err
+	}
+	data, err := pki.MarshalPrivateKeyPEM(key)
+	if err != nil {
+		return nil, err
+	}
+	if err := pki.WriteFileAtomic(a.cfg.AccountKey, data, 0o600); err != nil {
+		return nil, fmt.Errorf("account_key: %w", err)
+	}
+	a.log.Info(i18n.T("アカウント鍵を入れ替え、CA に登録し直した", "replaced the account key and registered again with the CA"),
+		"from", current, "to", a.cfg.AccountKeyType, "eab_kid", a.cfg.EAB.KID)
 	return key, nil
 }
 
@@ -634,4 +671,16 @@ func WarnKeyExchange(log *slog.Logger, cfg *config.Agent) {
 	if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 {
 		log.Warn(i18n.T("GODEBUG で耐量子の鍵交換が外されている。CA へは従来の方式でつながる（外すのをやめるか、key_exchange を hybrid にする）", "post-quantum key exchange is disabled by GODEBUG; connections to the CA use classical key exchange (stop disabling it, or set key_exchange to hybrid)"), "godebug", d)
 	}
+}
+
+// AccountKeyInfo はアカウント鍵の種類と ACME の署名方式（JWS の alg）を返す（棚卸し用。鍵がまだ無ければ空）。
+func (a *Agent) AccountKeyInfo() (keyType, alg string, err error) {
+	key, err := pki.LoadPrivateKey(a.Config().AccountKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("account_key: %w", err)
+	}
+	return pki.KeyTypeOf(key.Public()), pki.AccountAlgorithmOf(key.Public()), nil
 }
