@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"fmt"
 	"slices"
@@ -12,16 +13,21 @@ import (
 	"github.com/nobumin/mtls_manager/internal/i18n"
 )
 
-// ACME のアカウント鍵の署名方式（JWS の alg）。CA が受け付けるのはこの 4 つ（HMAC と "none" は受け付けない）。
+// ACME のアカウント鍵の署名方式（JWS の alg）。CA が受け付けるのはこの 7 つ（HMAC と "none" は受け付けない）。
 const (
 	AccountES256 = "ES256" // ECDSA P-256
 	AccountES384 = "ES384" // ECDSA P-384
 	AccountRS256 = "RS256" // RSA
 	AccountEdDSA = "EdDSA" // Ed25519
+	// ML-DSA（FIPS 204、RFC 9964）。耐量子の署名。mtls-agent は使えない（ACME のクライアント x/crypto/acme が未対応）が、
+	// ML-DSA に対応した別の ACME クライアントのために受け付ける。
+	AccountMLDSA44 = "ML-DSA-44"
+	AccountMLDSA65 = "ML-DSA-65"
+	AccountMLDSA87 = "ML-DSA-87"
 )
 
 // AccountAlgorithms は CA が受け付けるアカウント鍵の署名方式の一覧（既定。設定 algorithms.account_algorithms で狭められる）。
-var AccountAlgorithms = []string{AccountES256, AccountES384, AccountRS256, AccountEdDSA}
+var AccountAlgorithms = []string{AccountES256, AccountES384, AccountRS256, AccountEdDSA, AccountMLDSA44, AccountMLDSA65, AccountMLDSA87}
 
 // AccountKeyTypes は mtls-agent がアカウント鍵に使える鍵の種類（ACME のクライアントが JWS に対応しているもの）。
 var AccountKeyTypes = []string{KeyECDSAP256, KeyECDSAP384}
@@ -40,6 +46,15 @@ func AccountAlgorithmOf(pub crypto.PublicKey) string {
 		return AccountRS256
 	case ed25519.PublicKey:
 		return AccountEdDSA
+	case *mldsa.PublicKey:
+		switch KeyTypeOf(k) {
+		case KeyMLDSA44:
+			return AccountMLDSA44
+		case KeyMLDSA65:
+			return AccountMLDSA65
+		case KeyMLDSA87:
+			return AccountMLDSA87
+		}
 	}
 	return ""
 }

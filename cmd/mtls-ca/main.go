@@ -81,7 +81,7 @@ func run(configPath string) error {
 		log.Warn(w)
 	}
 
-	iss, err := pki.LoadIssuer(cfg.IntermediateCert, cfg.IntermediateKey, cfg.RootCert)
+	iss, err := loadIssuer(cfg)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,8 @@ func run(configPath string) error {
 	}
 	log.Info(i18n.T("mtls-ca を起動した", "mtls-ca started"), "version", version.Version, "listen", cfg.Listen, "directory", cfg.ExternalURL+"/acme/directory",
 		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D(),
-		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms, "partner_root_keys", cfg.Algorithms.PartnerRootKeys)
+		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms, "partner_root_keys", cfg.Algorithms.PartnerRootKeys,
+		"intermediate_signer", cfg.IntermediateSigner != nil)
 
 	select {
 	case err := <-errc:

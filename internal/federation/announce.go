@@ -87,7 +87,7 @@ func SignAnnouncement(a *Announcement, oldRoot *x509.Certificate, oldRootKey cry
 	if err != nil {
 		return "", err
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: oldRootKey}, nil)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: opaque(oldRootKey)}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -100,7 +100,7 @@ func SignAnnouncement(a *Announcement, oldRoot *x509.Certificate, oldRootKey cry
 
 // VerifyAnnouncement は予告の署名を、いま信頼している古いルート CA で確かめ、内容を検証する。
 func VerifyAnnouncement(compact string, oldRoot *x509.Certificate, now time.Time) (*Announcement, *x509.Certificate, error) {
-	jws, err := jose.ParseSigned(compact, signingAlgs)
+	jws, err := jose.ParseSignedCompact(compact, signingAlgs)
 	if err != nil {
 		return nil, nil, fmt.Errorf(i18n.T("予告を解釈できない: %w", "cannot parse the announcement: %w"), err)
 	}

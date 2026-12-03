@@ -21,7 +21,7 @@ func TestCheckAllowedKey(t *testing.T) {
 }
 
 func TestAccountAlgorithmOf(t *testing.T) {
-	for kt, want := range map[string]string{KeyECDSAP256: AccountES256, KeyECDSAP384: AccountES384, KeyRSA2048: AccountRS256, KeyEd25519: AccountEdDSA, KeyMLDSA44: ""} {
+	for kt, want := range map[string]string{KeyECDSAP256: AccountES256, KeyECDSAP384: AccountES384, KeyRSA2048: AccountRS256, KeyEd25519: AccountEdDSA, KeyMLDSA44: AccountMLDSA44, KeyMLDSA65: AccountMLDSA65, KeyMLDSA87: AccountMLDSA87} {
 		k, err := GenerateKey(kt)
 		if err != nil {
 			t.Fatal(err)
