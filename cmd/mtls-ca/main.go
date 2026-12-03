@@ -50,7 +50,7 @@ func main() {
 	showVersion := flag.Bool("version", false, i18n.T("バージョンを表示して終了", "print the version and exit"))
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("mtls-ca", version.Version)
+		fmt.Println("mtls-ca", version.String())
 		return
 	}
 	if err := run(*configPath); err != nil {

@@ -158,7 +158,7 @@ func run(args []string) error {
 		}
 		return inspect(args[1])
 	case "version", "-version", "--version":
-		fmt.Println("mtlsctl", version.Version)
+		fmt.Println("mtlsctl", version.String())
 		return nil
 	}
 	return errUsage
