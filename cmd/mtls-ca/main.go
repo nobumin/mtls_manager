@@ -187,8 +187,6 @@ func run(configPath string) error {
 	return nil
 }
 
-// watchIntermediate は中間 CA の残りの有効期間を起動時と 1 日ごとに確かめ、近ければ警告する。
-// 残りが証明書の有効期間の半分を切ると発行を拒否するので、その前に気づけるようにする。
 // warnKeyExchange は、既定の鍵交換の方針で GODEBUG が耐量子の鍵交換を外しているときに警告する
 // （明示した方針〔hybrid / cnsa2〕は GODEBUG の影響を受けない）。
 func warnKeyExchange(log *slog.Logger, policy string) {
@@ -200,6 +198,8 @@ func warnKeyExchange(log *slog.Logger, policy string) {
 	}
 }
 
+// watchIntermediate は中間 CA の残りの有効期間を起動時と 1 日ごとに確かめ、近ければ警告する。
+// 残りが証明書の有効期間の半分を切ると発行を拒否するので、その前に気づけるようにする。
 func watchIntermediate(ctx context.Context, log *slog.Logger, iss *pki.Issuer, validity time.Duration) {
 	t := time.NewTicker(24 * time.Hour)
 	defer t.Stop()

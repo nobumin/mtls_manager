@@ -374,17 +374,29 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 | 方針 | 使う方式 | 向いている場面 |
 | --- | --- | --- |
 | `default`（既定） | Go の既定（`X25519MLKEM768` などを優先し、相手が対応していなければ `X25519` などに落ちる） | 移行中 |
-| `hybrid` | 耐量子のハイブリッド方式だけ（`X25519MLKEM768`・`SecP256r1MLKEM768`・`SecP384r1MLKEM1024`） | 全相手がハイブリッドに対応した後。今のブラウザ・OpenSSL 3.5 以降もつながる |
-| `cnsa2` | ML-KEM-1024 を使う方式だけ（`SecP384r1MLKEM1024`・`MLKEM1024`）。米国の CNSA 2.0 に合わせる | CNSA 2.0 が求められる場合。`X25519MLKEM768` しか使えない相手（今の多くのブラウザ）とはつながらない |
+| `hybrid` | 耐量子のハイブリッド方式だけ（`X25519MLKEM768`・`SecP256r1MLKEM768`・`SecP384r1MLKEM1024`） | 全相手がハイブリッドに対応した後。今のブラウザと、OpenSSL 3.5 以降の nginx・curl は設定なしでつながる（OpenSSL 3.5.5 で確認済み） |
+| `cnsa2` | ML-KEM-1024 を使う方式だけ（`SecP384r1MLKEM1024`・`MLKEM1024`）。米国の CNSA 2.0 に合わせる | CNSA 2.0 が求められる場合。`X25519MLKEM768` しか使えない相手（今の多くのブラウザ）とはつながらない。**OpenSSL 3.5 以降の nginx・curl も、既定の設定ではつながらない**（OpenSSL の既定のグループの一覧に入っていないため）。nginx は `ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`、curl は `--curves SecP384r1MLKEM1024` を指定する（OpenSSL 3.5.5 で確認済み） |
+
+`default` → `hybrid` → `cnsa2` の順に、段階を踏んで移ってください（一度に `cnsa2` にすると、つながらない相手が一度に出る）。
 
 - 設定する場所:
   - **mtls-ca**: `key_exchange`（ACME サーバと管理画面の両方に効く）。変えたら mtls-ca を再起動する。`cnsa2` にすると、管理画面を開けるブラウザが限られる。
-  - **mtls-agent**: `key_exchange`（CA への接続に効く）。`sudo systemctl reload mtls-agent` で反映される。CA を `hybrid` / `cnsa2` にする前に、全サーバの mtls-agent が対応した版（Go 1.27 以降でビルドしたもの）であることを確かめる。
+  - **mtls-agent**: `key_exchange`（CA への接続に効く）。`sudo systemctl reload mtls-agent` で反映される。
   - **Go のアプリ**: `mtls.Config` の `KeyExchange`（`"hybrid"` / `"cnsa2"`）。
+- **CA を `hybrid` / `cnsa2` にする前に**、CA に ACME でつなぐ**すべてのクライアント**が対応していることを確かめます。対応していないクライアントは CA につながらず、
+  証明書を更新できないので、末端の証明書（既定 24 時間）が切れて通信が止まります。
+
+  | ACME クライアント | `hybrid` | `cnsa2` |
+  | --- | --- | --- |
+  | Go 製（mtls-agent・lego・cert-manager など） | Go 1.24 以降でビルドしたもの | Go 1.26 以降でビルドしたもの |
+  | OpenSSL を使うもの（certbot・acme.sh〔curl〕など） | OpenSSL 3.5 以降 | OpenSSL 3.5 以降で、上の表のグループの指定も要る |
+
+  ビルドした Go の版は、mtls-agent なら `mtls-agent version`、ほかの Go 製のクライアントは `go version <バイナリのパス>` で確かめます。
 - `hybrid` / `cnsa2` は TLS 1.3 だけで使えます。mtls-ca・mtls-agent は TLS 1.3 だけにします。`mtls` ライブラリで `MinVersion` を TLS 1.2 にしているとエラーになります。
-- 限った後に対応していない相手からつなぐと、握手が失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば `default` に戻します。
+- 限った後に対応していない相手からつなぐと、握手が失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば元の方針に戻します。
 - **GODEBUG**: `GODEBUG=tlsmlkem=0`（または `tlssecpmlkem=0`）で、Go の既定から耐量子の方式を外せます。`default` のままこれが付いていると、
-  mtls-ca・mtls-agent・`mtls` ライブラリは起動時（設定を作るとき）に警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。
+  mtls-ca・mtls-agent・`mtls` ライブラリは警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。mtls-ca・`mtls` ライブラリは起動時（設定を作るとき）、
+  mtls-agent は起動時と設定を読み直したとき（`systemctl reload`）に確かめます。
   `hybrid` / `cnsa2` は方式を明示するので、GODEBUG の影響を受けません。
 
 ## バックアップ

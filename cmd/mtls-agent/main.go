@@ -18,7 +18,6 @@ import (
 	"github.com/nobumin/mtls_manager/internal/agent"
 	"github.com/nobumin/mtls_manager/internal/config"
 	"github.com/nobumin/mtls_manager/internal/i18n"
-	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/version"
 )
 
@@ -109,9 +108,7 @@ func run(path string) error {
 	}()
 	logger := cfg.Log.NewLogger(os.Stderr)
 	logger.Info(i18n.T("mtls-agent を起動した", "mtls-agent started"), "version", version.Version, "names", cfg.Names, "ca", cfg.CAURL, "challenge", cfg.Challenge.Type)
-	if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 && cfg.KeyExchange == pki.KeyExchangeDefault {
-		logger.Warn(i18n.T("GODEBUG で耐量子の鍵交換が外されている。CA へは従来の方式でつながる（外すのをやめるか、key_exchange を hybrid にする）", "post-quantum key exchange is disabled by GODEBUG; connections to the CA use classical key exchange (stop disabling it, or set key_exchange to hybrid)"), "godebug", d)
-	}
+	agent.WarnKeyExchange(logger, cfg)
 	a.Run(ctx, renewNow)
 	return nil
 }

@@ -374,17 +374,29 @@ you can stop the fallback.
 | Policy | Methods | When to use |
 | --- | --- | --- |
 | `default` (default) | Go's defaults (prefers `X25519MLKEM768` and others, falls back to `X25519` and others when the peer lacks support) | During migration |
-| `hybrid` | Post-quantum hybrid methods only (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) | After every peer supports hybrid methods. Current browsers and OpenSSL 3.5 or later can still connect |
-| `cnsa2` | Only methods using ML-KEM-1024 (`SecP384r1MLKEM1024`, `MLKEM1024`), matching the US CNSA 2.0 | When CNSA 2.0 is required. Peers that only support `X25519MLKEM768` (most current browsers) cannot connect |
+| `hybrid` | Post-quantum hybrid methods only (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) | After every peer supports hybrid methods. Current browsers, and nginx / curl on OpenSSL 3.5 or later, connect without extra settings (verified with OpenSSL 3.5.5) |
+| `cnsa2` | Only methods using ML-KEM-1024 (`SecP384r1MLKEM1024`, `MLKEM1024`), matching the US CNSA 2.0 | When CNSA 2.0 is required. Peers that only support `X25519MLKEM768` (most current browsers) cannot connect. **nginx / curl on OpenSSL 3.5 or later cannot connect with default settings either** (these groups are not in OpenSSL's default group list). Set `ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;` in nginx and `--curves SecP384r1MLKEM1024` in curl (verified with OpenSSL 3.5.5) |
+
+Move in stages: `default` → `hybrid` → `cnsa2` (switching straight to `cnsa2` cuts off every unsupported peer at once).
 
 - Where to set it:
   - **mtls-ca**: `key_exchange` (applies to both the ACME server and the admin UI). Restart mtls-ca after changing it. With `cnsa2`, fewer browsers can open the admin UI.
-  - **mtls-agent**: `key_exchange` (applies to connections to the CA). `sudo systemctl reload mtls-agent` applies it. Before setting the CA to `hybrid` / `cnsa2`, check that the mtls-agent on every server is a version with support (built with Go 1.27 or later).
+  - **mtls-agent**: `key_exchange` (applies to connections to the CA). `sudo systemctl reload mtls-agent` applies it.
   - **Go applications**: `KeyExchange` in `mtls.Config` (`"hybrid"` / `"cnsa2"`).
+- **Before setting the CA to `hybrid` / `cnsa2`**, check that **every client** that connects to the CA over ACME supports it. Unsupported clients cannot connect to the CA
+  and cannot renew, so communication stops when the end-entity certificate (24 hours by default) expires.
+
+  | ACME client | `hybrid` | `cnsa2` |
+  | --- | --- | --- |
+  | Go-based (mtls-agent, lego, cert-manager, etc.) | Built with Go 1.24 or later | Built with Go 1.26 or later |
+  | OpenSSL-based (certbot, acme.sh [curl], etc.) | OpenSSL 3.5 or later | OpenSSL 3.5 or later, plus the group settings in the table above |
+
+  Check the Go version used to build mtls-agent with `mtls-agent version`, and for other Go-based clients with `go version <path to binary>`.
 - `hybrid` / `cnsa2` work only with TLS 1.3. mtls-ca and mtls-agent then use TLS 1.3 only. In the `mtls` library, setting `MinVersion` to TLS 1.2 is an error.
-- Once limited, handshakes with peers that lack support fail (no fallback to classical methods). Check the peers' methods before limiting, and go back to `default` if there is a problem.
+- Once limited, handshakes with peers that lack support fail (no fallback to classical methods). Check the peers' methods before limiting, and go back to the previous policy if there is a problem.
 - **GODEBUG**: `GODEBUG=tlsmlkem=0` (or `tlssecpmlkem=0`) removes post-quantum methods from Go's defaults. If it is set while the policy is `default`,
-  mtls-ca, mtls-agent and the `mtls` library log a warning at startup (when creating the configuration) ("post-quantum key exchange is disabled by GODEBUG").
+  mtls-ca, mtls-agent and the `mtls` library log a warning ("post-quantum key exchange is disabled by GODEBUG"). mtls-ca and the `mtls` library check at startup (when creating the configuration);
+  mtls-agent checks at startup and when it reloads its configuration (`systemctl reload`).
   `hybrid` / `cnsa2` list the methods explicitly, so GODEBUG does not affect them.
 
 ## Backup

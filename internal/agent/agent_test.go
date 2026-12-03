@@ -385,3 +385,18 @@ func TestObtainKeyExchangeCNSA2(t *testing.T) {
 		t.Fatalf("Obtain: %v", err)
 	}
 }
+
+// WarnKeyExchange は、既定の方針で GODEBUG が耐量子の鍵交換を外しているときだけ警告する。
+func TestWarnKeyExchange(t *testing.T) {
+	t.Setenv("GODEBUG", "tlsmlkem=0")
+	for _, tc := range []struct {
+		policy string
+		warn   bool
+	}{{pki.KeyExchangeDefault, true}, {pki.KeyExchangeHybrid, false}, {pki.KeyExchangeCNSA2, false}} {
+		var buf strings.Builder
+		WarnKeyExchange(slog.New(slog.NewTextHandler(&buf, nil)), &config.Agent{KeyExchange: tc.policy})
+		if got := strings.Contains(buf.String(), "tlsmlkem=0"); got != tc.warn {
+			t.Errorf("%s: 警告 %v（%v のはず）: %s", tc.policy, got, tc.warn, buf.String())
+		}
+	}
+}
