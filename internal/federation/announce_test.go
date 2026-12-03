@@ -227,14 +227,3 @@ func buildAndVerify(t *testing.T, f *federation.File, a *pki.Issuer) *federation
 	}
 	return v
 }
-
-// ML-DSA のルート CA への入れ替えの予告は、作る時点で拒否する（その次の予告に署名できないため）。
-func TestAnnouncementRejectsMLDSANewRoot(t *testing.T) {
-	oldB := testca.NewIssuer(t, domainB)
-	newB, _ := testca.NewIssuerWithKeyTypes(t, pki.KeyMLDSA87, pki.KeyECDSAP256, domainB)
-	now := time.Now()
-	_, err := federation.NewAnnouncement(oldB.Root, newB.Root, []string{domainB}, now.Add(7*24*time.Hour), 90*24*time.Hour, now)
-	if err == nil || !strings.Contains(err.Error(), "ML-DSA") {
-		t.Fatalf("ML-DSA のルート CA への予告を作れた: %v", err)
-	}
-}

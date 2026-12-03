@@ -253,6 +253,9 @@ Federation is **separate in each direction**. mTLS works both ways only after A 
 - The content is public but **needs integrity**, so mtls-agent fetches it only over its existing connection to the CA (TLS verified with its own root CA)
 - The bundle carries **an epoch, a sequence number, issue time and expiry (default 2 days)** and is signed with the intermediate CA key (JWS).
   mtls-agent checks the signature and rejects replays of old bundles (S-6)
+  - The signature algorithm follows the intermediate CA key (ECDSA, RSA, Ed25519, and post-quantum ML-DSA [RFC 9964]). Root CA rotation announcements are likewise signed with the algorithm of the old root CA key.
+    ML-DSA signatures can only be verified by versions of mtls-agent and mtls-ca that support it, so upgrade the receiving side first
+  - Signing works the same way when the intermediate CA key is behind an external signing process (`intermediate_signer`; HSM / KMS)
   - The **epoch** is a random ID that changes whenever mtls-ca's data is initialized or restored from backup. The **sequence number** increases monotonically within an epoch
   - Within the same epoch, a bundle whose sequence goes backwards is rejected
   - A bundle with a new epoch is accepted only if its signature is valid and **its issue time is newer than the local bundle's**, and this is logged

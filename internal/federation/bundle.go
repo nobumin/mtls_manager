@@ -21,6 +21,7 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/cryptosigner"
 
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/pki"
@@ -104,7 +105,7 @@ func CheckRootKey(root *x509.Certificate, allowed []string) error {
 }
 
 // signingAlgs はバンドルの署名に使ってよいアルゴリズム。
-var signingAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.RS256, jose.PS256, jose.EdDSA}
+var signingAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.RS256, jose.PS256, jose.EdDSA, jose.MLDSA44, jose.MLDSA65, jose.MLDSA87}
 
 func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
 	return algForPublic(key.Public())
@@ -127,12 +128,24 @@ func algForPublic(pub crypto.PublicKey) (jose.SignatureAlgorithm, error) {
 		return jose.RS256, nil
 	case ed25519.PublicKey:
 		return jose.EdDSA, nil
-	}
-	if _, ok := pub.(*mldsa.PublicKey); ok {
-		// JWS（go-jose）が ML-DSA に対応するまでは署名できない（#19）。
-		return "", errors.New(i18n.T("連携版の署名（トラストバンドル・ルート CA の入れ替えの予告）は、まだ ML-DSA の鍵に対応していない（JWS のライブラリの対応待ち）。連携版を使う間は、中間 CA・ルート CA に従来の方式の鍵を使う", "federation signatures (trust bundles and root CA rotation announcements) do not support ML-DSA keys yet (waiting for the JWS library); use a classical key for the intermediate and root CAs while using federation"))
+	case *mldsa.PublicKey:
+		// ML-DSA（RFC 9964）。受け取る側（mtls-agent・連携先の mtls-ca）も、ML-DSA に対応した版（この版以降）が要る。
+		switch k.Parameters() {
+		case mldsa.MLDSA44():
+			return jose.MLDSA44, nil
+		case mldsa.MLDSA65():
+			return jose.MLDSA65, nil
+		case mldsa.MLDSA87():
+			return jose.MLDSA87, nil
+		}
 	}
 	return "", errors.New(i18n.T("連携版の署名に対応していない鍵の種類", "unsupported key type for federation signatures"))
+}
+
+// opaque は鍵を go-jose の OpaqueSigner に包む。go-jose は鍵の型（*ecdsa.PrivateKey など）で署名の方法を決めるので、
+// 外部の署名プロセス（HSM / KMS）のような crypto.Signer は、そのままでは渡せない。どの鍵も同じ経路で署名する。
+func opaque(key crypto.Signer) jose.OpaqueSigner {
+	return cryptosigner.Opaque(key)
 }
 
 // Sign はバンドルに中間 CA の鍵で署名する（x5c に中間 CA の証明書を入れる）。
@@ -146,7 +159,7 @@ func Sign(b *Bundle, inter *x509.Certificate, key crypto.Signer) (string, error)
 		return "", err
 	}
 	opts := (&jose.SignerOptions{}).WithHeader("x5c", []string{base64.StdEncoding.EncodeToString(inter.Raw)})
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, opts)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: opaque(key)}, opts)
 	if err != nil {
 		return "", err
 	}
@@ -172,7 +185,7 @@ func Verify(compact string, o VerifyOptions) (*Verified, error) {
 	if len(o.SignerConstraints) == 0 {
 		return nil, errors.New(i18n.T("自分の中間 CA の名前制約が無いので、バンドルの署名者を確かめられない", "your own intermediate CA has no name constraints, so the bundle signer cannot be checked"))
 	}
-	jws, err := jose.ParseSigned(compact, signingAlgs)
+	jws, err := jose.ParseSignedCompact(compact, signingAlgs)
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("トラストバンドルを解釈できない: %w", "cannot parse the trust bundle: %w"), err)
 	}

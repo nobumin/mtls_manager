@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -34,6 +35,8 @@ type CA struct {
 	RootCert         string `yaml:"root_cert"`
 	IntermediateCert string `yaml:"intermediate_cert"`
 	IntermediateKey  string `yaml:"intermediate_key"`
+	// IntermediateSigner は中間 CA の鍵を HSM / KMS に置くときの、外部の署名プロセス。intermediate_key とどちらか一方を指定する。
+	IntermediateSigner *ExternalSigner `yaml:"intermediate_signer"`
 	// EABFile は External Account Binding の鍵ファイル（mtlsctl eab で管理。権限 0600 必須）。
 	EABFile string `yaml:"eab_file"`
 
@@ -77,6 +80,36 @@ type CAAdmin struct {
 	allowedPrefixes []netip.Prefix
 }
 
+// ExternalSigner は外部の署名プロセス（HSM / KMS の鍵で署名するコマンド）の設定。入出力の形式は internal/extsigner。
+type ExternalSigner struct {
+	// Command はコマンドと引数。先頭は絶対パスで、所有者以外が書き換えられないこと。署名のたびに起動する。
+	Command []string `yaml:"command"`
+	// Timeout は 1 回の署名の待ち時間。既定 10s、上限 5m。
+	Timeout Duration `yaml:"timeout"`
+}
+
+// 外部の署名プロセスの待ち時間（extsigner と同じ値）。
+const (
+	externalSignerDefaultTimeout = 10 * time.Second
+	externalSignerMaxTimeout     = 5 * time.Minute
+)
+
+func (s *ExternalSigner) validate(name string) error {
+	if len(s.Command) == 0 || s.Command[0] == "" {
+		return fmt.Errorf(i18n.T("%s.command は必須", "%s.command is required"), name)
+	}
+	if !filepath.IsAbs(s.Command[0]) {
+		return fmt.Errorf(i18n.T("%s.command の先頭は絶対パスにする（%q）", "the first element of %s.command must be an absolute path (%q)"), name, s.Command[0])
+	}
+	if s.Timeout == 0 {
+		s.Timeout = Duration(externalSignerDefaultTimeout)
+	}
+	if t := time.Duration(s.Timeout); t < 0 || t > externalSignerMaxTimeout {
+		return fmt.Errorf(i18n.T("%s.timeout は %s まで", "%s.timeout must be at most %s"), name, externalSignerMaxTimeout)
+	}
+	return nil
+}
+
 // CAFederation は連携版（別々の mtls-ca で管理するサーバ間の mTLS）の設定。File が空なら無効。
 type CAFederation struct {
 	// File は連携情報のファイル（mtlsctl federation で管理する。秘密情報は含まない）。
@@ -102,7 +135,7 @@ type CAPolicy struct {
 type CAAlgorithms struct {
 	// CertKeys は発行する証明書の鍵の種類（mtls-agent の key_type と同じ表記）。CSR の鍵がこれ以外なら拒否する。
 	CertKeys []string `yaml:"cert_keys"`
-	// AccountAlgorithms は ACME のアカウント鍵の署名方式（ES256 / ES384 / RS256 / EdDSA）。これ以外で署名した要求は、
+	// AccountAlgorithms は ACME のアカウント鍵の署名方式（ES256 / ES384 / RS256 / EdDSA / ML-DSA-44 / ML-DSA-65 / ML-DSA-87）。これ以外で署名した要求は、
 	// 既存のアカウントのものも拒否する。
 	AccountAlgorithms []string `yaml:"account_algorithms"`
 	// PartnerRootKeys は連携先のルート CA の鍵の種類（cert_keys と同じ表記）。これ以外の連携先は、取り込み・予告の取り込みを拒否し、
@@ -184,10 +217,20 @@ func (c *CA) Complete() error {
 	}
 	for _, f := range []struct{ name, v string }{
 		{"data_dir", c.DataDir}, {"root_cert", c.RootCert}, {"intermediate_cert", c.IntermediateCert},
-		{"intermediate_key", c.IntermediateKey}, {"eab_file", c.EABFile},
+		{"eab_file", c.EABFile},
 	} {
 		if f.v == "" {
 			return fmt.Errorf(i18n.T("%s は必須", "%s is required"), f.name)
+		}
+	}
+	switch {
+	case c.IntermediateKey == "" && c.IntermediateSigner == nil:
+		return errors.New(i18n.T("intermediate_key か intermediate_signer のどちらかは必須", "either intermediate_key or intermediate_signer is required"))
+	case c.IntermediateKey != "" && c.IntermediateSigner != nil:
+		return errors.New(i18n.T("intermediate_key と intermediate_signer は同時に指定できない", "intermediate_key and intermediate_signer cannot both be set"))
+	case c.IntermediateSigner != nil:
+		if err := c.IntermediateSigner.validate("intermediate_signer"); err != nil {
+			return err
 		}
 	}
 	if c.allowedPrefixes, err = parsePrefixes("allowed_client_cidrs", c.AllowedClientCIDRs); err != nil {

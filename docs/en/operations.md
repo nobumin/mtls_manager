@@ -79,6 +79,39 @@ Since the root CA is unchanged, **no work is needed on the servers**.
 
 Certificates issued by the old intermediate remain valid until they expire; each server switches to the new intermediate at its next renewal.
 
+## Keep the intermediate CA key in an HSM / KMS (intermediate_signer)
+
+By default the intermediate CA key is a file on the CA server (0600). If the CA server is compromised, the key can be copied away and used elsewhere to create any certificate within the name constraints.
+With the key in an HSM / KMS, the key cannot be copied away (an attacker can still have it sign while the server is compromised, but forgery stops once the compromise is stopped).
+
+mtls-ca does not call HSM / KMS APIs directly. For every signature it starts the **command** set in `intermediate_signer`, passes what to sign on standard input, and reads the signature from standard output.
+You provide the command that talks to the HSM / KMS (this keeps product differences such as PKCS#11 or cloud KMS inside the command, without adding dependencies to mtls-ca).
+
+- The input/output format is described in the package documentation of `internal/extsigner`. The sample `examples/extsigner` signs with a PEM key file; use it to check the format and as a template for your command (not for storing production keys).
+- mtls-ca always verifies the returned signature with the intermediate CA certificate's public key before using it. At startup it also has the command sign once and refuses to start if that does not verify (so a wrong key or a faulty command is caught at startup).
+- The command must be an absolute path and must not be modifiable by anyone but its owner (`chmod go-w`), because whoever can modify it can have anything signed. This is checked for every signature.
+- The beginning of standard error is included in mtls-ca's error messages (logs). The command must not write secrets to standard error.
+- The intermediate CA key signs leaf certificates, CRLs, the CA's own server certificate and federation trust bundles. The number of signatures is about the number of issued certificates (with the default 24-hour certificates, once or twice a day per server).
+
+Steps (same flow as rotating the intermediate CA, but the key is created inside the HSM / KMS):
+
+1. Create the key inside the HSM / KMS and a CSR for its public key (with the HSM / KMS tools; do not use `mtlsctl intermediate csr`, which creates the key in a file).
+   Use a key type the HSM / KMS supports (for example `ml-dsa-65` on products that support ML-DSA).
+2. Sign it on the offline machine ([getting started, step 3-2](getting-started.md#3-2-offline-machine-sign-it)).
+3. Install the signing command (for example `/usr/local/bin/hsm-sign`, owned by `root`, mode `0755`).
+4. Remove `intermediate_key` from `config.yaml`, add the following and run `sudo systemctl restart mtls-ca`. The startup log shows `intermediate_signer=true`.
+
+   ```yaml
+   intermediate_cert: "/etc/mtls-ca/2028/intermediate.crt"
+   intermediate_signer:
+     command: ["/usr/local/bin/hsm-sign", "--key", "mtls-intermediate-2028"]
+     timeout: "10s"
+   ```
+
+**You can go back to a key file** (remove `intermediate_signer` and set `intermediate_key`). Support for post-quantum signatures (ML-DSA) in HSMs / KMSs depends on the product.
+If you must move quickly to an algorithm your HSM / KMS does not support ([When an algorithm is broken](#when-an-algorithm-is-broken)), create an intermediate CA for that algorithm with a key file and run with the file key for the time being (so switching algorithms never waits for the HSM / KMS vendor).
+
+
 ## Rotating the root CA
 
 Do this when the root CA is close to expiring, when its key may have leaked, or when a cryptographic algorithm is broken ([next section](#when-an-algorithm-is-broken)). It touches every server.
@@ -164,8 +197,8 @@ A larger number means stronger keys and larger certificates. The US CNSA 2.0 req
 | TLS implementations not listed above (Go applications built with Go older than 1.27; Java, .NET, rustls, BoringSSL [Envoy etc.]) | Before moving, check that they verify ML-DSA certificates and support the TLS signature schemes (`mldsa44` / `mldsa65` / `mldsa87`) |
 | TLS 1.2 | **ML-DSA works only with TLS 1.3**. Peers limited to TLS 1.2 fail with errors that hide the cause, such as `remote error: tls: internal error`. If you allow TLS 1.2 with `mtls.Config.MinVersion` (TLS 1.3 by default) or nginx's `ssl_protocols`, check that peers can use TLS 1.3 |
 | Admin UI (browser) | The admin UI's server certificate is signed by the intermediate CA, so once the intermediate CA uses ML-DSA, browsers without ML-DSA support cannot open the admin UI. The same applies to the administrator certificate (`admin.p12`). If the administrator's `key_type` is ML-DSA, `openssl pkcs12 -export`, which creates `admin.p12`, also needs **OpenSSL 3.5 or later** (the playground's bookworm cannot create it; if you create it in `hooks.post_renew`, every renewal fails) |
-| Federation | **Not supported yet**. Signatures (JWS) on trust bundles and root CA rotation announcements do not support ML-DSA. **While using federation, use classical keys for both the root and intermediate CAs** (mtls-ca does not start if its root or intermediate CA uses ML-DSA, and `mtlsctl federation` does not create announcements of rotation to an ML-DSA root CA) |
-| ACME account keys | Stay ECDSA (JWS does not support ML-DSA). Forging an account key only allows issuance requests, limited to the names allowed by the EAB key, and the public key is only sent to the CA |
+| Federation | Supported (trust bundles are signed with the intermediate CA key and root CA rotation announcements with the old root CA key, using ML-DSA signatures [RFC 9964]). However, **upgrade the receiving side to this version or later first**: the mtls-agent on every server (which verifies trust bundles) and each partner's mtls-ca and `mtlsctl` (which import announcements). Older versions cannot read ML-DSA signatures, keep failing to update the trust bundle, and stop trusting partners once the trust bundle expires (2 days by default). If a partner narrows `algorithms.partner_root_keys`, ask them to add the ML-DSA key type |
+| ACME account keys | mtls-agent stays ECDSA (the ACME client `golang.org/x/crypto/acme` does not support ML-DSA). The CA also accepts ML-DSA (`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`) account keys, for other ACME clients that support ML-DSA. Forging an account key only allows issuance requests, limited to the names allowed by the EAB key, and the public key is only sent to the CA |
 
 - Size: a certificate is about 7 KB (under 1 KB with ECDSA), and a handshake exchanges 10 KB or more of extra data.
 - What prevents forgery is the **signature of the CAs (root and intermediate)**. Switching only end-entity certificates to ML-DSA does not prevent forgery once the classical algorithm of the CAs is broken. ML-DSA end-entity keys prevent impersonation by deriving the private key from the public key. Switch both to ML-DSA.
@@ -410,7 +443,7 @@ Nothing is narrowed by default. The configuration can only narrow (accepting mor
 | Setting | What it narrows | What happens after narrowing |
 | --- | --- | --- |
 | `algorithms.cert_keys` | Key types of issued certificates (same notation as `key_type`) | mtls-agent with another `key_type` is rejected at its next renewal (`badPublicKey`). Current certificates stay usable until they expire |
-| `algorithms.account_algorithms` | Signature algorithms of ACME account keys (`ES256` / `ES384` / `RS256` / `EdDSA`) | mtls-agent with another account key has every request rejected (`badSignatureAlgorithm`, existing accounts included) |
+| `algorithms.account_algorithms` | Signature algorithms of ACME account keys (`ES256` / `ES384` / `RS256` / `EdDSA` / `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`) | mtls-agent with another account key has every request rejected (`badSignatureAlgorithm`, existing accounts included) |
 | `algorithms.partner_root_keys` | Key types of partners' root CAs (federation) | Partners whose current root has another key type are left out of the trust bundle and servers stop trusting them (approved partners included). If only the next root does, only the next root is left out. Importing their federation record or announcement and approving the next root are also rejected |
 
 Stopping the wrong algorithm leaves many servers unable to renew, and communication stops when the end-entity certificates (24 hours by default) expire. Proceed in this order.

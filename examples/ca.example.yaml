@@ -21,6 +21,11 @@ data_dir: "/var/lib/mtls-ca"
 root_cert: "/etc/mtls-ca/root.crt"
 intermediate_cert: "/etc/mtls-ca/intermediate.crt"
 intermediate_key: "/etc/mtls-ca/intermediate.key" # 0600 必須 / must be 0600
+# 中間 CA の鍵を HSM / KMS に置くときは、intermediate_key の代わりに外部の署名プロセスを指定する（どちらか一方）
+# / To keep the intermediate CA key in an HSM / KMS, set an external signing process instead of intermediate_key (one or the other)
+# intermediate_signer:
+#   command: ["/usr/local/bin/hsm-sign", "--key", "mtls-intermediate"]  # 絶対パス・go-w 必須 / absolute path, must be go-w
+#   timeout: "10s"
 
 # EAB 鍵ファイル（mtlsctl eab create で作成。0600 必須）/ EAB key file (must be 0600)
 eab_file: "/etc/mtls-ca/eab.json"
@@ -38,7 +43,7 @@ key_exchange: "default"
 # / Narrow the accepted algorithms (not narrowed by default; check the impact with mtls-ca inventory first)
 # algorithms:
 #   cert_keys: ["ecdsa-p384", "ml-dsa-87"]      # 証明書の鍵 / certificate keys (same notation as key_type)
-#   account_algorithms: ["ES384"]               # アカウント鍵の署名 / account key signatures: ES256, ES384, RS256, EdDSA
+#   account_algorithms: ["ES384"]               # アカウント鍵の署名 / account key signatures: ES256, ES384, RS256, EdDSA, ML-DSA-44, ML-DSA-65, ML-DSA-87
 #   partner_root_keys: ["ecdsa-p384"]           # 連携先のルート CA の鍵（連携版）/ partners' root CA keys (federation)
 
 policy:

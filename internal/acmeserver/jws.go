@@ -60,7 +60,7 @@ func (s *Server) verify(r *http.Request, wantJWK bool) (*request, *problem) {
 	if !strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
 		return nil, malformed("%s", i18n.T("JWS は Flattened JSON 形式にする", "the JWS must use the Flattened JSON serialization"))
 	}
-	obj, err := jose.ParseSigned(string(body), s.accountAlgs)
+	obj, err := jose.ParseSignedJSON(string(body), s.accountAlgs)
 	if err != nil {
 		return nil, newProblem(http.StatusBadRequest, "badSignatureAlgorithm", i18n.T("JWS を解釈できない: %v", "cannot parse the JWS: %v"), err)
 	}
@@ -154,7 +154,7 @@ func (s *Server) verifyEAB(raw json.RawMessage, accountKey *jose.JSONWebKey) (ea
 	if len(raw) == 0 || string(raw) == "null" {
 		return eab.Key{}, newProblem(http.StatusUnauthorized, "externalAccountRequired", "%s", i18n.T("この CA は External Account Binding が必須", "this CA requires External Account Binding"))
 	}
-	obj, err := jose.ParseSigned(string(raw), eabAlgs)
+	obj, err := jose.ParseSignedJSON(string(raw), eabAlgs)
 	if err != nil {
 		return eab.Key{}, malformed(i18n.T("externalAccountBinding を解釈できない: %v", "cannot parse externalAccountBinding: %v"), err)
 	}
