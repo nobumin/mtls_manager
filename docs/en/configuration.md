@@ -100,6 +100,8 @@ mtls-ca certs  -config /etc/mtls-ca/config.yaml [-all]               # list issu
 mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <hex> [-reason 1]
 mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-account-algorithms ES384] [-affected]
                                                                      # algorithms of valid accounts and certificates, and those affected by narrowing
+mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <account ID>
+                                                                     # deactivate an account (its requests are rejected; issued certificates are not revoked)
 ```
 
 ## mtls-agent
@@ -114,7 +116,7 @@ mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-acc
 | `names` | (required) | Names (FQDNs) on the certificate. Must be allowed by the EAB key |
 | `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` (post-quantum signatures; peers need OpenSSL 3.5 or later; see the [operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)) |
 | `key_exchange` | `"default"` | TLS key exchange policy for connections to the CA. `default` / `hybrid` / `cnsa2` (same as `key_exchange` of mtls-ca). Applied by `systemctl reload` |
-| `account_key_type` | `"ecdsa-p256"` | Type of the ACME account key: `ecdsa-p256` (signature ES256) / `ecdsa-p384` (ES384). If it differs from the current key, the next connection to the CA creates a new key, registers it again with EAB and replaces `account_key` on success (otherwise the current key is kept and a warning is logged). Applied by `systemctl reload` |
+| `account_key_type` | `"ecdsa-p256"` | Type of the ACME account key: `ecdsa-p256` (signature ES256) / `ecdsa-p384` (ES384). If it differs from the current key, the next connection to the CA creates a new key, registers it again with EAB and replaces `account_key` on success (otherwise the current key is kept and a warning is logged). During the replacement the keys are kept next to `account_key` as `.new` (the new key before registration) and `.old` (the old key); they are removed once the old account has been deactivated with the old key (if it cannot be deactivated, `.old` is kept and a warning is logged). Applied by `systemctl reload` |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`, tls-alpn-01: `":443"` | Address opened only during validation |
 | `challenge.webroot` | | If set, http-01 writes response files into an existing web server's document root instead of listening |

@@ -423,18 +423,28 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
    ```
 
    The valid accounts and certificates that would be rejected (`STATUS` is `rejected`) are listed, with the counts on the last line.
-   Accounts with `VALID_CERTS` 0 are most likely unused old accounts (such as the old key after re-registering with a new `account_key_type`).
+   Accounts with `VALID_CERTS` 0 are most likely unused old accounts.
 2. **Move the affected servers' mtls-agent first.**
    - Certificate keys: set `key_type` to a remaining algorithm and run `sudo systemctl reload mtls-agent` (it switches at the next renewal; run `mtls-agent renew -force` to switch now).
    - Account keys: set `account_key_type` to `ecdsa-p384` and run `sudo systemctl reload mtls-agent`. The next connection to the CA registers a new key again with EAB and replaces `account_key`.
      **This needs the EAB HMAC key (`eab.hmac_file` or the environment variable) for that time** (without it, the current key is kept and a warning is logged). If the EAB key was revoked, issue a new one.
-     Check the `Account key:` line of `mtls-agent check`.
+     After the replacement, the old account is deactivated with the old key (this is why the replacement is done while the CA still accepts the old algorithm).
+     If it cannot be deactivated, the old key is kept next to `account_key` as `.old` and a warning is logged (it is tried again at the next connection to the CA).
    - For ACME clients other than mtls-agent (lego, certbot, etc.), change the key type in their own configuration and register again.
-3. **Repeat step 1 and confirm the impact is 0.**
+3. **Confirm that every server has switched.** Check the `Account key:` line (and the certificate key type) of `mtls-agent check` on each server.
+   Then repeat step 1 and **confirm the impact is 0** (deactivated accounts are not listed).
+   If the remaining accounts are old accounts of servers that have already switched (deactivation failed) or accounts no longer in use, the CA administrator deactivates them.
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <ACCOUNT value>
+   sudo systemctl start mtls-ca
+   ```
+
+   Remove the key of the deactivated old account (`.old` next to `account_key`) on that server (mtls-agent removes it itself while the CA still accepts the old algorithm).
 4. **Set `algorithms` on mtls-ca and restart it** (the startup log shows `cert_keys` and `account_algorithms`). If something goes wrong, revert the setting and restart.
 
-After an account key is registered again, the old account stays on the CA (`mtls-ca inventory` lists it with 0 valid certificates). It is harmless,
-and once `account_algorithms` is narrowed, the old key can do nothing.
+If you narrow without deactivating the old accounts, the old keys become usable again when the setting is reverted. Clean them up in step 3 before narrowing.
 
 ## Backup
 

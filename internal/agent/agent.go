@@ -222,7 +222,7 @@ func (a *Agent) acmeClient(ctx context.Context) (*acme.Client, error) {
 	}
 	if t := pki.KeyTypeOf(key.Public()); t != a.cfg.AccountKeyType {
 		// 設定の account_key_type と違えば、新しい鍵で登録し直す。できなければ今の鍵で続ける（CA がまだ受け付けていれば動く）。
-		if nk, rerr := a.replaceAccountKey(ctx, t); rerr != nil {
+		if nk, rerr := a.replaceAccountKey(ctx, t, key); rerr != nil {
 			a.log.Warn(i18n.T("アカウント鍵を account_key_type に入れ替えられない（今の鍵で続ける）", "cannot replace the account key with account_key_type (continuing with the current key)"),
 				"current", t, "account_key_type", a.cfg.AccountKeyType, "err", rerr)
 		} else {
@@ -247,6 +247,8 @@ func (a *Agent) acmeClient(ctx context.Context) (*acme.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("アカウントを用意できない: %w", "cannot prepare the account: %w"), err)
 	}
+	// 入れ替えの後に残った古いアカウントを無効化する（入れ替えた直後と、前回できなかったときの再試行）。
+	a.retireOldAccount(ctx)
 	a.client = c
 	return c, nil
 }
@@ -273,20 +275,36 @@ func (a *Agent) accountKey() (crypto.Signer, error) {
 	return key, nil
 }
 
-// replaceAccountKey は account_key_type の新しい鍵を作り、EAB で CA に登録してから account_key を置き換える
-// （登録できるまで今の鍵ファイルは変えない）。古いアカウントは CA に残る（mtls-ca inventory で確かめられる）。
-func (a *Agent) replaceAccountKey(ctx context.Context, current string) (crypto.Signer, error) {
+// replaceAccountKey は account_key_type の鍵に入れ替える。手順:
+//  1. 新しい鍵を account_key.new に保存する（前回の失敗で残っていて、種類が合えばそれを使い直す。失敗のたびにアカウントが増えないように）
+//  2. EAB で CA に登録する（登録できるまで account_key は変えない）
+//  3. 古い鍵を account_key.old に退避してから、account_key を新しい鍵に置き換える
+//  4. 古い鍵で古いアカウントを無効化する（retireOldAccount。できなければ account_key.old を残して警告する）
+func (a *Agent) replaceAccountKey(ctx context.Context, current string, old crypto.Signer) (crypto.Signer, error) {
 	hmacKey, err := a.eabHMAC()
 	if err != nil {
 		return nil, err
 	}
-	key, err := pki.GenerateKey(a.cfg.AccountKeyType)
-	if err != nil {
-		return nil, err
+	pending := a.cfg.AccountKey + newKeySuffix
+	key, err := pki.LoadPrivateKey(pending)
+	if err != nil || pki.KeyTypeOf(key.Public()) != a.cfg.AccountKeyType {
+		if key, err = pki.GenerateKey(a.cfg.AccountKeyType); err != nil {
+			return nil, err
+		}
+		data, err := pki.MarshalPrivateKeyPEM(key)
+		if err != nil {
+			return nil, err
+		}
+		if err := pki.WriteFileAtomic(pending, data, 0o600); err != nil {
+			return nil, fmt.Errorf("account_key: %w", err)
+		}
 	}
 	c := &acme.Client{Key: key, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
 	_, err = c.Register(ctx, &acme.Account{ExternalAccountBinding: &acme.ExternalAccountBinding{KID: a.cfg.EAB.KID, Key: hmacKey}}, acme.AcceptTOS)
 	if err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+		return nil, err
+	}
+	if err := a.saveOldAccountKey(old); err != nil {
 		return nil, err
 	}
 	data, err := pki.MarshalPrivateKeyPEM(key)
@@ -296,9 +314,73 @@ func (a *Agent) replaceAccountKey(ctx context.Context, current string) (crypto.S
 	if err := pki.WriteFileAtomic(a.cfg.AccountKey, data, 0o600); err != nil {
 		return nil, fmt.Errorf("account_key: %w", err)
 	}
+	_ = os.Remove(pending)
 	a.log.Info(i18n.T("アカウント鍵を入れ替え、CA に登録し直した", "replaced the account key and registered again with the CA"),
 		"from", current, "to", a.cfg.AccountKeyType, "eab_kid", a.cfg.EAB.KID)
 	return key, nil
+}
+
+// saveOldAccountKey は古い鍵を account_key.old に退避する。前の入れ替えの古い鍵（まだ無効化できていない別の鍵）が
+// 残っていれば、それを失わないよう入れ替えをやめる（retireOldAccount が済むか、CA の管理者が無効化して消すまで）。
+func (a *Agent) saveOldAccountKey(old crypto.Signer) error {
+	path := a.cfg.AccountKey + oldKeySuffix
+	prev, err := pki.LoadPrivateKey(path)
+	switch {
+	case err == nil && pki.PublicKeyEqual(prev.Public(), old.Public()):
+		return nil // 前回、置き換える前に止まった（同じ鍵を退避済み）
+	case err == nil:
+		return fmt.Errorf(i18n.T("前の入れ替えの古い鍵 %s がまだ残っている（古いアカウントを無効化してから消す）", "the old key from the previous replacement %s is still there (deactivate the old account, then remove it)"), path)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("account_key: %w", err)
+	}
+	data, err := pki.MarshalPrivateKeyPEM(old)
+	if err != nil {
+		return err
+	}
+	if err := pki.WriteFileAtomic(path, data, 0o600); err != nil {
+		return fmt.Errorf("account_key: %w", err)
+	}
+	return nil
+}
+
+// 入れ替えの途中の鍵ファイル（account_key に付ける接尾辞）。
+const (
+	newKeySuffix = ".new" // 登録が済むまでの新しい鍵
+	oldKeySuffix = ".old" // 古いアカウントを無効化するまでの古い鍵
+)
+
+// retireOldAccount は、account_key.old があれば、その鍵の古いアカウントを CA で無効化して account_key.old を消す。
+// CA がその鍵の方式をもう受け付けていない等で無効化できなければ、警告して account_key.old を残す（次に CA へつなぐときにまた試す）。
+func (a *Agent) retireOldAccount(ctx context.Context) {
+	path := a.cfg.AccountKey + oldKeySuffix
+	old, err := pki.LoadPrivateKey(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		a.log.Warn(i18n.T("退避した古いアカウント鍵を読めない", "cannot read the saved old account key"), "path", path, "err", err)
+		return
+	}
+	c := &acme.Client{Key: old, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
+	acct, err := c.GetReg(ctx, "")
+	switch {
+	case errors.Is(err, acme.ErrNoAccount):
+		// CA に無い（もう消えている）。無効化するものが無い。
+	case err != nil:
+		a.log.Warn(i18n.T("古いアカウントを無効化できない（古い鍵は残す。CA の管理者が mtls-ca deactivate-account で無効化できる）", "cannot deactivate the old account (the old key is kept; the CA administrator can deactivate it with mtls-ca deactivate-account)"),
+			"path", path, "err", err)
+		return
+	case acct.Status != acme.StatusDeactivated:
+		if err := c.DeactivateReg(ctx); err != nil {
+			a.log.Warn(i18n.T("古いアカウントを無効化できない（古い鍵は残す。CA の管理者が mtls-ca deactivate-account で無効化できる）", "cannot deactivate the old account (the old key is kept; the CA administrator can deactivate it with mtls-ca deactivate-account)"),
+				"path", path, "account", acct.URI, "err", err)
+			return
+		}
+		a.log.Info(i18n.T("古いアカウントを無効化した", "deactivated the old account"), "account", acct.URI)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.log.Warn(i18n.T("退避した古いアカウント鍵を消せない", "cannot remove the saved old account key"), "path", path, "err", err)
+	}
 }
 
 func (a *Agent) eabHMAC() ([]byte, error) {

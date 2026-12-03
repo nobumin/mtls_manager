@@ -4,6 +4,7 @@
 //	mtls-ca certs  -config ... [-all]                        発行済みの証明書を一覧する（CA を止めて実行）
 //	mtls-ca revoke -config ... -serial HEX [-reason N]       証明書を失効させる（CA を止めて実行）
 //	mtls-ca inventory -config ... [-affected]                 使っている暗号の方式と、狭めたときの影響を一覧する（CA を止めて実行）
+//	mtls-ca deactivate-account -config ... -id ID             アカウントを無効化する（入れ替えの後の古いアカウント等。CA を止めて実行）
 package main
 
 import (
@@ -33,9 +34,10 @@ import (
 )
 
 var adminCommands = map[string]func([]string) error{
-	"certs":     listCerts,
-	"revoke":    revokeCert,
-	"inventory": showInventory,
+	"certs":              listCerts,
+	"revoke":             revokeCert,
+	"inventory":          showInventory,
+	"deactivate-account": deactivateAccount,
 }
 
 func main() {
