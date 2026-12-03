@@ -115,6 +115,11 @@ func (c *Config) defaults() error {
 //
 // 返り値の VerifyConnection は差し替えない（相手の確認は AllowedPeers で指定する。独自の確認を足すなら、元の関数を呼んでから行う）。
 // 差し替えてもチェーンの検証は VerifyPeerCertificate に残るが、セッションの再開では呼ばれない。
+//
+// ルート CA を読み直せるよう tls パッケージの標準の検証を使わないので、接続の tls.ConnectionState.VerifiedChains は空になる
+// （ClientAuth は RequireAnyClientCert で、検証はこのパッケージが行う）。検証済みの相手の名前は PeerNames で、
+// 証明書の連なりは PeerCertificates で取る。CertificateRequest に受け入れる CA の名前（ClientCAs）も載らないので、
+// 複数の証明書を持つクライアント（ブラウザなど）は、どれを出すかを CA の名前では選べない。
 func NewServerTLSConfig(c Config) (*tls.Config, error) {
 	if err := c.defaults(); err != nil {
 		return nil, err
@@ -175,6 +180,9 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 //
 // 返り値の VerifyConnection は差し替えない（ホスト名の確認はここでしかしない。独自の確認を足すなら、元の関数を呼んでから行う）。
 // 差し替えてもチェーンの検証は VerifyPeerCertificate に残るが、ホスト名は確かめられなくなる。
+//
+// 標準の検証の代わりに確かめるので（InsecureSkipVerify）、接続の tls.ConnectionState.VerifiedChains は空になる。
+// 証明書の連なりは PeerCertificates で取る。
 func NewClientTLSConfig(c Config) (*tls.Config, error) {
 	if err := c.defaults(); err != nil {
 		return nil, err
@@ -260,6 +268,9 @@ func VerifyPeer(patterns []string) func(tls.ConnectionState) error {
 // PeerNames は検証済みの相手の DNS 名を返す（http.Request.TLS を渡す）。
 // アプリ側で相手ごとに処理を分けるときに使う。検証済みとは、tls パッケージの標準の検証（VerifiedChains）か、
 // このパッケージの tls.Config（NewServerTLSConfig など）の検証を通ったこと。どちらでもなければ nil を返す。
+// このパッケージの tls.Config で受けた接続に使う（VerifiedChains が空になるため）。検証しない別の tls.Config
+// （ClientAuth: RequestClientCert など）と同じプロセスで使う場合、その設定で受けた接続には使わない（同じ証明書を
+// このパッケージの設定で検証済みなら、名前を返してしまう）。
 func PeerNames(cs *tls.ConnectionState) []string {
 	if cs == nil || len(cs.PeerCertificates) == 0 || (len(cs.VerifiedChains) == 0 && !verified.has(cs.PeerCertificates[0])) {
 		return nil

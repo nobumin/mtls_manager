@@ -39,3 +39,11 @@ func (v *verifiedCerts) has(c *x509.Certificate) bool {
 	exp, ok := v.m[string(c.Raw)]
 	return ok && !time.Now().After(exp)
 }
+
+// reset は覚えた証明書を捨てる。ルート CA や連携先が変わったときに呼ぶ（外したルートの系統の証明書を、
+// 検証済みのまま残さないように。いま使っている相手は、次の握手で覚え直す）。
+func (v *verifiedCerts) reset() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	clear(v.m)
+}

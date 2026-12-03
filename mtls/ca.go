@@ -92,6 +92,7 @@ func (c *caStore) reloadLocked() {
 		return
 	}
 	c.stamp, c.roots, c.pool = stamp, roots, pool
+	verified.reset()
 	subjects := make([]string, 0, len(roots))
 	for _, r := range roots {
 		subjects = append(subjects, r.Subject.CommonName)
