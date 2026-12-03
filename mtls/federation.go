@@ -79,7 +79,6 @@ func (t *trustStore) partners(now time.Time) []federation.TrustedPartner {
 		if !t.expired {
 			t.log.Error(i18n.T("mtls: トラストバンドルの有効期限が切れた。連携先のルート CA を外す（自分のルート CA は信頼し続ける）", "mtls: the trust bundle has expired; removing partner root CAs (your own root CA stays trusted)"), "expires", t.accepted.Bundle.Expires)
 			t.expired = true
-			verified.reset()
 		}
 		return nil
 	}
@@ -108,7 +107,6 @@ func (t *trustStore) reloadLocked(now time.Time) {
 	switch {
 	case err == nil:
 		if t.accepted == nil || v.Bundle.Epoch != t.accepted.Bundle.Epoch || v.Bundle.Seq != t.accepted.Bundle.Seq {
-			verified.reset() // 連携先が変わったので、外れた連携先の相手を検証済みのまま残さない
 			for _, d := range v.Dropped {
 				t.log.Error(i18n.T("mtls: トラストバンドルの連携先を外した", "mtls: removed partners from the trust bundle"), "reason", d)
 			}
@@ -120,9 +118,6 @@ func (t *trustStore) reloadLocked(now time.Time) {
 		}
 		t.accepted, t.lastErr, t.expired = v, "", false
 	case errors.Is(err, federation.ErrBundleExpired):
-		if t.accepted != nil {
-			verified.reset()
-		}
 		t.accepted = nil
 		if err.Error() != t.lastErr {
 			t.log.Error(i18n.T("mtls: トラストバンドルの有効期限が切れている。連携先のルート CA を信頼しない（mtls-agent を確認する）", "mtls: the trust bundle has expired; partner root CAs are not trusted (check mtls-agent)"))

@@ -10,6 +10,8 @@ import (
 // ルート CA を読み直すため tls パッケージの標準の検証を使わないので、tls.ConnectionState.VerifiedChains は空になる。
 // PeerNames は、VerifiedChains が無い接続でも、ここにある証明書なら検証済みとして名前を返す。
 // 証明書は有効期限まで覚え、期限を過ぎたものは次に覚えるときに捨てる。
+// ルート CA や連携先が変わっても捨てない（捨てると、確立済みの接続で PeerNames が空になる。外したルートの系統の相手の
+// 新しい接続は VerifyConnection が拒否し、確立済みの接続を切るにはアプリの再起動が要る〔運用ガイド〕）。
 var verified = &verifiedCerts{m: map[string]time.Time{}}
 
 type verifiedCerts struct {
@@ -38,12 +40,4 @@ func (v *verifiedCerts) has(c *x509.Certificate) bool {
 	defer v.mu.Unlock()
 	exp, ok := v.m[string(c.Raw)]
 	return ok && !time.Now().After(exp)
-}
-
-// reset は覚えた証明書を捨てる。ルート CA や連携先が変わったときに呼ぶ（外したルートの系統の証明書を、
-// 検証済みのまま残さないように。いま使っている相手は、次の握手で覚え直す）。
-func (v *verifiedCerts) reset() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	clear(v.m)
 }

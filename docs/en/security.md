@@ -98,7 +98,7 @@ Cryptographic algorithms eventually weaken or get broken (including by quantum c
   `allowed_domains` required, TLS 1.3 minimum (library), no wildcard certificates.
 - **The `mtls` library verifies peer certificates itself**: to reload root CAs without a restart, it does not use the standard verification of the `tls` package (`ClientCAs` / `RootCAs` are fixed when the config is created) and instead checks against the current root CAs in `VerifyConnection` and `VerifyPeerCertificate`.
   As a result, `VerifiedChains` of a connection is empty. Get the verified peer names with `mtls.PeerNames` and the certificate chain from `PeerCertificates`.
-  `PeerNames` remembers the certificates this library verified and returns their names (the records are dropped when root CAs or partners change). Do not use it on connections accepted by another `tls.Config` that does not verify peers.
+  `PeerNames` remembers the certificates this library verified and returns their names (until the certificate expires; established connections keep their names even when root CAs or partners change). Do not use it on connections accepted by another `tls.Config` that does not verify peers.
 - **No secrets in the repository**: test keys are generated on the fly, and CI runs gitleaks over the full history.
 
 ## Reporting vulnerabilities
