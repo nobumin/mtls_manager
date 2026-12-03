@@ -2,7 +2,8 @@ name: 定期検査
 
 # コードを変えていなくても、依存ライブラリに新しい脆弱性が公表されることがあるので、
 # develop と main を週 1 回 govulncheck で確かめる（ci.yml は PR のときだけ動くため）。
-# あわせて、待っている機能（#19: x/crypto/acme の ML-DSA）に依存ライブラリが対応したかを確かめる（upstream）。
+# あわせて、待っている機能に依存ライブラリ・Go の標準ライブラリが対応したかを確かめる（upstream。
+# #19: x/crypto/acme の ML-DSA、標準ライブラリの SLH-DSA）。
 # schedule は既定のブランチ（main）にあるこのファイルで動く。develop に入れただけでは動かない。
 on:
   schedule:
@@ -30,8 +31,8 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
   upstream:
-    # 待っている機能に依存ライブラリが対応したかを、最新の版に上げて確かめる（go.mod は変えない。test/upstream/）。
-    # 対応した週に失敗する。失敗したら、試験の名前の Issue の作業を始める。
+    # 待っている機能に依存ライブラリ・Go の標準ライブラリが対応したかを、最新の版で確かめる（go.mod は変えない。test/upstream/）。
+    # 対応した週に失敗する。失敗したら、失敗の文言に書かれた作業を始める。
     name: 依存ライブラリの対応の確認（develop）
     runs-on: ubuntu-latest
     steps:

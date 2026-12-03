@@ -121,7 +121,7 @@ CI (`.github/workflows/ci.yml`) runs formatting checks, static analysis (staticc
 the lego interop test, cross builds for each OS/CPU, govulncheck and gitleaks.
 CI runs only for pull requests to develop / main (when opened or updated), not on the push after a merge.
 Because new vulnerabilities can be published even when the code has not changed, `.github/workflows/weekly.yml` checks develop and main with govulncheck once a week.
-The same workflow also checks whether dependencies now support features we are waiting for (`test/upstream/`: it upgrades the dependencies to their latest versions, runs `go test -tags upstream` and fails in the week support arrives. Currently ML-DSA account keys in `golang.org/x/crypto/acme`, [#19](https://github.com/nobumin/mtls_manager/issues/19)).
+The same workflow also checks whether dependencies now support features we are waiting for (`test/upstream/`: it uses the latest dependencies and Go, runs `go test -tags upstream` and fails in the week support arrives. Currently ML-DSA account keys in `golang.org/x/crypto/acme` and SLH-DSA (a post-quantum signature not based on lattices) in the Go standard library, [#19](https://github.com/nobumin/mtls_manager/issues/19)).
 
 ## License
 

@@ -56,7 +56,7 @@
 - ACME のふるまいを変えたら、lego との相互接続試験（`go test -tags interop ./test/interop/`）も確かめる。
 - CI（`.github/workflows/ci.yml`）: 書式、staticcheck、Linux / macOS のテスト、lego との相互接続、クロスビルド、govulncheck、gitleaks。
   PR（develop / main 向けの作成・更新）のときだけ動く。新しい脆弱性は `.github/workflows/weekly.yml` で週 1 回確かめる。
-  同じワークフローで、待っている機能に依存ライブラリが対応したかを確かめる（`test/upstream/`、タグ `upstream`。「まだ対応していない」ことを確かめる試験で、対応した週に失敗する）。失敗したら、試験の名前の Issue の作業を始め、その試験を消す。
+  同じワークフローで、待っている機能に依存ライブラリ・Go の標準ライブラリが対応したかを確かめる（`test/upstream/`、タグ `upstream`。「まだ対応していない」ことを確かめる試験で、対応した週に失敗する）。失敗したら、失敗の文言に書かれた作業を始め、その試験を消す。
 
 ### Go のバージョンを上げるとき
 

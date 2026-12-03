@@ -1,12 +1,12 @@
 //go:build upstream
 
-// Package upstream は、依存ライブラリの新しい版が、こちらの待っている機能に対応したかを確かめる。
-// 普段の CI では動かさず、.github/workflows/weekly.yml が依存を最新の版に上げてから実行する。
+// Package upstream は、依存ライブラリ・Go の標準ライブラリの新しい版が、こちらの待っている機能に対応したかを確かめる。
+// 普段の CI では動かさず、.github/workflows/weekly.yml が最新の Go で、依存を最新の版に上げてから実行する。
 //
 //	go get golang.org/x/crypto@latest && go test -tags upstream ./test/upstream/
 //
 // 「まだ対応していない」ことを確かめる試験で、対応した週に失敗して知らせる。
-// 失敗したら、試験の名前の Issue の作業を始め、この試験を消す。
+// 失敗したら、失敗の文言に書かれた作業を始め、その試験を消す。
 package upstream
 
 import (
