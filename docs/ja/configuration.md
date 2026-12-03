@@ -114,12 +114,12 @@ mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <アカウント
 | `ca_url` | （必須） | ACME ディレクトリの URL（`https://.../acme/directory`） |
 | `ca_root` | （必須） | ルート CA の証明書。CA への接続と、発行された証明書の検証に使う。ルート CA の入れ替え中は新旧を 1 つのファイルに並べてよい |
 | `account_key` | （必須） | ACME アカウントの鍵。無ければ初回に作る（0600）。内部状態をアカウント鍵のファイル名に `.state.json` を付けたファイル（例: `account.key.state.json`。取得した時刻と中間 CA。0600）に置く |
-| `eab.kid` | | `mtlsctl eab create` が表示する kid。初回の登録にだけ使う（`account_key_type` を変えて登録し直すときにも使う） |
-| `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要（`account_key_type` を変えるときは、登録し直す間だけ要る） |
+| `eab.kid` | | `mtlsctl eab create` が表示する kid。初回の登録にだけ使う（`account_key_type` を変えたときに keyChange ができず、登録し直すときにも使う） |
+| `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要（`account_key_type` を変えたときに keyChange ができなければ、登録し直す間だけ要る） |
 | `names` | （必須） | 証明書に載せる名前（FQDN）。EAB 鍵で許可された名前であること |
 | `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87`（耐量子の署名。相手に OpenSSL 3.5 以降が要る。[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)） |
 | `key_exchange` | `"default"` | CA への接続の TLS の鍵交換の方針。`default` / `hybrid` / `cnsa2`（mtls-ca の `key_exchange` と同じ）。`systemctl reload` で反映される |
-| `account_key_type` | `"ecdsa-p256"` | ACME のアカウント鍵の種類。`ecdsa-p256`（署名 ES256）/ `ecdsa-p384`（ES384）。ML-DSA は使えない（ACME のクライアント `golang.org/x/crypto/acme` が未対応）。今の鍵と違えば、次に CA へつなぐときに新しい鍵を作って EAB で登録し直し、成功したら `account_key` を置き換える（できなければ今の鍵で続け、警告を出す）。入れ替えの途中の鍵は `account_key` の隣の `.new`（登録前の新しい鍵）・`.old`（古い鍵）に置き、古い鍵で古いアカウントを無効化できたら消す（無効化できなければ `.old` を残して警告を出す）。`systemctl reload` で反映される |
+| `account_key_type` | `"ecdsa-p256"` | ACME のアカウント鍵の種類。`ecdsa-p256`（署名 ES256）/ `ecdsa-p384`（ES384）。ML-DSA は使えない（ACME のクライアント `golang.org/x/crypto/acme` が未対応）。今の鍵と違えば、次に CA へつなぐときに新しい鍵を作り、ACME の keyChange で同じアカウントのまま鍵を替えて、`account_key` を置き換える（EAB は要らない）。keyChange ができなければ（CA が今の鍵の方式をもう受け付けていない等）、新しい鍵を EAB で登録し直す（どちらもできなければ今の鍵で続け、警告を出す）。入れ替えの途中の鍵は `account_key` の隣の `.new`（入れ替え前の新しい鍵）に置く。EAB で登録し直したときは、古い鍵を `.old` に置き、古い鍵で古いアカウントを無効化できたら消す（無効化できなければ `.old` を残して警告を出す）。`systemctl reload` で反映される |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`、tls-alpn-01: `":443"` | 所有確認の間だけ開くアドレス |
 | `challenge.webroot` | | 指定すると http-01 で待ち受けず、既存の Web サーバの公開ディレクトリに応答ファイルを置く |

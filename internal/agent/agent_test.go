@@ -3,8 +3,10 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
@@ -440,11 +442,12 @@ func TestAccountKeyTypeReplacesNarrowedAccount(t *testing.T) {
 	}
 }
 
-// 登録し直せない（EAB の HMAC 鍵が無い）ときは、今のアカウント鍵で続け、鍵ファイルを変えない。
+// keyChange も EAB での登録もできない（CA が新しい鍵の方式を受け付けず、EAB の HMAC 鍵も無い）ときは、
+// 今のアカウント鍵で続け、鍵ファイルを変えない。
 func TestAccountKeyTypeKeepsKeyWhenReplaceFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	ca := testca.Start(t, nil)
+	ca := testca.Start(t, func(c *config.CA) { c.Algorithms.AccountAlgorithms = []string{pki.AccountES256} })
 	kid, _, hmacB64 := ca.AddEAB(t, web1)
 	listen := freeAddr(t)
 	ca.SetTarget(config.ChallengeHTTP01, listen)
@@ -490,8 +493,8 @@ func TestCertKeysNarrowed(t *testing.T) {
 	}
 }
 
-// 入れ替えた後、古い鍵で古いアカウントを無効化し、退避した古い鍵（.old）と途中の鍵（.new）を消す。
-// 前回の失敗で残った .new は使い直す（失敗のたびにアカウントが増えない）。
+// 前回、.new を EAB で登録した後に止まっていれば、その .new を使い直し（失敗のたびにアカウントが増えない）、
+// 古い鍵で古いアカウントを無効化して、退避した古い鍵（.old）と途中の鍵（.new）を消す。
 func TestAccountKeyTypeDeactivatesOldAccount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -515,6 +518,7 @@ func TestAccountKeyTypeDeactivatesOldAccount(t *testing.T) {
 	if err := pki.SavePrivateKey(cfg.AccountKey+newKeySuffix, pending); err != nil {
 		t.Fatal(err)
 	}
+	registerWithEAB(t, ctx, ca, pending, kid, hmacB64)
 
 	cfg.AccountKeyType = pki.KeyECDSAP384
 	a := newAgent(t, cfg, ca)
@@ -536,7 +540,8 @@ func TestAccountKeyTypeDeactivatesOldAccount(t *testing.T) {
 	}
 }
 
-// 前の入れ替えの古い鍵（別の鍵）が .old に残っていれば、それを失わないよう入れ替えない（今の鍵で続ける）。
+// 前の入れ替えの古い鍵（別の鍵）が .old に残っていれば、それを失わないよう、古い鍵の退避が要る入れ替え
+// （EAB で登録したアカウントへの切り替え。ここでは前回 EAB で登録した .new）はしない（今の鍵で続ける）。
 func TestAccountKeyTypeKeepsPreviousOldKey(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -561,6 +566,14 @@ func TestAccountKeyTypeKeepsPreviousOldKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	prevPEM, _ := os.ReadFile(cfg.AccountKey + oldKeySuffix)
+	pending, err := pki.GenerateKey(pki.KeyECDSAP384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.SavePrivateKey(cfg.AccountKey+newKeySuffix, pending); err != nil {
+		t.Fatal(err)
+	}
+	registerWithEAB(t, ctx, ca, pending, kid, hmacB64)
 
 	cfg.AccountKeyType = pki.KeyECDSAP384
 	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
@@ -576,7 +589,7 @@ func TestAccountKeyTypeKeepsPreviousOldKey(t *testing.T) {
 }
 
 // .old が今の鍵と同じ（.old を書いた後、account_key を置き換える前に止まった）ときは、今のアカウントを無効化しない。
-// 登録し直せない（HMAC が無い）まま account_key_type を変えても、今のアカウントのまま取得でき、.old は消える。
+// 今のアカウントのまま取得でき、.old は消える。
 func TestRetireOldAccountKeepsCurrentAccount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -596,11 +609,7 @@ func TestRetireOldAccountKeepsCurrentAccount(t *testing.T) {
 	if err := pki.SavePrivateKey(cfg.AccountKey+oldKeySuffix, cur); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(cfg.EAB.HMACFile); err != nil {
-		t.Fatal(err)
-	}
 
-	cfg.AccountKeyType = pki.KeyECDSAP384
 	a := newAgent(t, cfg, ca)
 	if err := a.Obtain(ctx); err != nil {
 		t.Fatalf("今のアカウントで取得できない: %v", err)
@@ -611,5 +620,120 @@ func TestRetireOldAccountKeepsCurrentAccount(t *testing.T) {
 	acct, err := (&acme.Client{Key: cur, DirectoryURL: cfg.CAURL, HTTPClient: a.http}).GetReg(ctx, "")
 	if err != nil || acct.Status != acme.StatusValid {
 		t.Fatalf("今のアカウントが有効でない: %+v %v", acct, err)
+	}
+}
+
+// registerWithEAB は key を EAB で CA に登録する（入れ替えの途中で止まった状態を作る）。
+func registerWithEAB(t *testing.T, ctx context.Context, ca *testca.CA, key crypto.Signer, kid, hmacB64 string) {
+	t.Helper()
+	hmacKey, err := base64.RawURLEncoding.DecodeString(hmacB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&acme.Client{Key: key, DirectoryURL: ca.DirectoryURL, HTTPClient: ca.HTTPClient()}).Register(ctx,
+		&acme.Account{ExternalAccountBinding: &acme.ExternalAccountBinding{KID: kid, Key: hmacKey}}, acme.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// account_key_type を変えると、keyChange で同じアカウントのまま鍵を替える（EAB の HMAC 鍵は要らない）。
+// 前回の失敗で残った .new（未登録）は使い直す。.old・.new は残らない。
+func TestAccountKeyTypeKeyChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ca := testca.Start(t, nil)
+	kid, _, hmacB64 := ca.AddEAB(t, web1)
+	listen := freeAddr(t)
+	ca.SetTarget(config.ChallengeHTTP01, listen)
+	cfg := newConfig(t, ca, kid, hmacB64)
+	cfg.Challenge = config.AgentChallenge{Type: config.ChallengeHTTP01, Listen: listen}
+	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old, err := pki.LoadPrivateKey(cfg.AccountKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := (&acme.Client{Key: old, DirectoryURL: cfg.CAURL, HTTPClient: ca.HTTPClient()}).GetReg(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := pki.GenerateKey(pki.KeyECDSAP384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.SavePrivateKey(cfg.AccountKey+newKeySuffix, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.EAB.HMACFile); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.AccountKeyType = pki.KeyECDSAP384
+	a := newAgent(t, cfg, ca)
+	if err := a.Obtain(ctx); err != nil {
+		t.Fatalf("keyChange で入れ替えて取得できない: %v", err)
+	}
+	cur, err := pki.LoadPrivateKey(cfg.AccountKey)
+	if err != nil || !pki.PublicKeyEqual(cur.Public(), pending.Public()) {
+		t.Fatalf("残っていた .new を使い直していない: %v", err)
+	}
+	for _, suffix := range []string{newKeySuffix, oldKeySuffix} {
+		if _, err := os.Stat(cfg.AccountKey + suffix); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s が残っている: %v", suffix, err)
+		}
+	}
+	after, err := (&acme.Client{Key: cur, DirectoryURL: cfg.CAURL, HTTPClient: ca.HTTPClient()}).GetReg(ctx, "")
+	if err != nil || after.URI != before.URI || after.Status != acme.StatusValid {
+		t.Fatalf("同じアカウントのまま鍵が替わっていない: %+v %v（前: %s）", after, err, before.URI)
+	}
+	if _, err := (&acme.Client{Key: old, DirectoryURL: cfg.CAURL, HTTPClient: ca.HTTPClient()}).GetReg(ctx, ""); !errors.Is(err, acme.ErrNoAccount) {
+		t.Fatalf("古い鍵でまだアカウントを引ける: %v", err)
+	}
+}
+
+// CA で keyChange が済んだ後、account_key を置き換える前に止まっていても、次の起動で .new に切り替えて続けられる。
+func TestAccountKeyTypeResumesAfterKeyChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ca := testca.Start(t, nil)
+	kid, _, hmacB64 := ca.AddEAB(t, web1)
+	listen := freeAddr(t)
+	ca.SetTarget(config.ChallengeHTTP01, listen)
+	cfg := newConfig(t, ca, kid, hmacB64)
+	cfg.Challenge = config.AgentChallenge{Type: config.ChallengeHTTP01, Listen: listen}
+	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old, err := pki.LoadPrivateKey(cfg.AccountKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := pki.GenerateKey(pki.KeyECDSAP384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.SavePrivateKey(cfg.AccountKey+newKeySuffix, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&acme.Client{Key: old, DirectoryURL: cfg.CAURL, HTTPClient: ca.HTTPClient()}).AccountKeyRollover(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.EAB.HMACFile); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.AccountKeyType = pki.KeyECDSAP384
+	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
+		t.Fatalf("続けられない: %v", err)
+	}
+	cur, err := pki.LoadPrivateKey(cfg.AccountKey)
+	if err != nil || !pki.PublicKeyEqual(cur.Public(), pending.Public()) {
+		t.Fatalf(".new に切り替わっていない: %v", err)
+	}
+	for _, suffix := range []string{newKeySuffix, oldKeySuffix} {
+		if _, err := os.Stat(cfg.AccountKey + suffix); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s が残っている: %v", suffix, err)
+		}
 	}
 }

@@ -33,7 +33,8 @@ key_type: "ecdsa-p256"
 key_exchange: "default"
 
 # ACME のアカウント鍵 / ACME account key: ecdsa-p256（既定 / default、ES256）, ecdsa-p384（ES384）
-#   変えると、次に CA へつなぐときに EAB で登録し直す / changing it re-registers with EAB at the next connection to the CA
+#   変えると、次に CA へつなぐときに keyChange で鍵を替える（できなければ EAB で登録し直す）
+#   / changing it switches the key with keyChange at the next connection to the CA (re-registers with EAB if that fails)
 account_key_type: "ecdsa-p256"
 
 challenge:

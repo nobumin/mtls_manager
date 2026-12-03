@@ -15,6 +15,8 @@ type problem struct {
 	Type   string `json:"type"`
 	Detail string `json:"detail,omitempty"`
 	Status int    `json:"status,omitempty"`
+	// location は応答の Location ヘッダ（keyChange の 409 で、鍵を使っているアカウントを示す）。
+	location string
 }
 
 func (p *problem) Error() string { return p.Type + ": " + p.Detail }
