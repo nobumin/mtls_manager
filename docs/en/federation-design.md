@@ -293,7 +293,7 @@ mtls-agent writes new outputs (the existing `output.ca` stays your own root CA o
 - Your own scope is taken from the **intermediate CA's name constraints** in your own certificate's fullchain (verified against the root in `CAFile` before use).
   `OwnDomains` is used only to **narrow** it (values broader than the name constraints are ignored with an error log).
   If no scope can be obtained (no or empty name constraints), **no partner is trusted at all**, even with `TrustBundleFile` set (with an error log)
-- The trust bundle is **reloaded without a restart**, like certificates (the current bundle is used via `GetConfigForClient` / `VerifyConnection`)
+- The trust bundle is **reloaded without a restart**, like certificates (the current bundle is used via `VerifyConnection` / `VerifyPeerCertificate`)
 - Checks when reading a bundle (if they fail, that bundle is not used, and the previously accepted bundle is used until its expiry):
   - Signature, epoch, sequence number and expiry (8-1). **When the bundle expires, only the partners' roots are dropped** (your own root comes from
     `CAFile` and stays trusted as before). The drop is logged as an error

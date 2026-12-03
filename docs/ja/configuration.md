@@ -132,7 +132,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
 ### サブコマンド
 
 ```sh
-mtls-agent run   -config FILE           # 常駐して自動更新する（SIGHUP ですぐ更新）
+mtls-agent run   -config FILE           # 常駐して自動更新する（SIGHUP で設定を読み直して、すぐ更新）
 mtls-agent renew -config FILE [-force]  # 1 回だけ確認し、必要なら更新して終了する
 mtls-agent check -config FILE           # 証明書と連携版の状態を表示する（問題があれば終了コード 1）
 ```

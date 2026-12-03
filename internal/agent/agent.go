@@ -49,29 +49,16 @@ type Agent struct {
 
 	// fed は連携版（トラストバンドル）の、プロセスの中だけの状態。
 	fed fedRuntime
+
+	// reloader は、手動の更新要求（SIGHUP）のときに設定を読み直す関数（SetReloader）。nil なら読み直さない。
+	reloader func() (*config.Agent, error)
 }
 
 // New は Agent を作る。
 func New(cfg *config.Agent, log *slog.Logger) (*Agent, error) {
-	roots, err := pki.LoadCerts(cfg.CARoot)
+	roots, pool, hc, err := trust(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("ca_root: %w", err)
-	}
-	pool := x509.NewCertPool()
-	for _, r := range roots {
-		if !r.IsCA {
-			return nil, fmt.Errorf(i18n.T("ca_root: %s に CA ではない証明書（%s）が含まれる", "ca_root: %s contains a certificate that is not a CA (%s)"), cfg.CARoot, r.Subject)
-		}
-		pool.AddCert(r)
-	}
-	hc := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			// 社内の CA へ直接つなぐ（環境変数のプロキシを経由しない）。
-			Proxy:               nil,
-			TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: 10 * time.Second,
-		},
+		return nil, err
 	}
 	return &Agent{cfg: cfg, log: log, roots: roots, pool: pool, http: hc, fed: fedRuntime{hookBackoff: backoff{min: minBackoff, max: maxBackoff}}}, nil
 }
@@ -547,6 +534,7 @@ func (a *Agent) Run(ctx context.Context, renewNow <-chan struct{}) {
 			return
 		case <-renewNow:
 			t.Stop()
+			a.reload()
 			force = true
 		case <-t.C:
 		}
@@ -577,3 +565,57 @@ func needsReregistration(err error) bool {
 
 // Config は設定を返す。
 func (a *Agent) Config() *config.Agent { return a.cfg }
+
+// trust は ca_root を読み、ルート CA と、CA に接続する HTTP クライアントを作る。
+func trust(cfg *config.Agent) ([]*x509.Certificate, *x509.CertPool, *http.Client, error) {
+	roots, err := pki.LoadCerts(cfg.CARoot)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("ca_root: %w", err)
+	}
+	pool := x509.NewCertPool()
+	for _, r := range roots {
+		if !r.IsCA {
+			return nil, nil, nil, fmt.Errorf(i18n.T("ca_root: %s に CA ではない証明書（%s）が含まれる", "ca_root: %s contains a certificate that is not a CA (%s)"), cfg.CARoot, r.Subject)
+		}
+		pool.AddCert(r)
+	}
+	hc := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			// 社内の CA へ直接つなぐ（環境変数のプロキシを経由しない）。
+			Proxy:               nil,
+			TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: 10 * time.Second,
+		},
+	}
+	return roots, pool, hc, nil
+}
+
+// SetReloader は、手動の更新要求（Run の renewNow。mtls-agent run では SIGHUP）のときに、更新の前に設定を読み直す関数を設定する。
+// ルート CA の入れ替え（ca_root）や鍵の種類（key_type）の変更を、mtls-agent を再起動せずに反映するため。
+func (a *Agent) SetReloader(f func() (*config.Agent, error)) { a.reloader = f }
+
+// reload は設定を読み直して入れ替える。読めない・正しくないときは、直前の設定のまま続ける（Run の中から呼ぶ）。
+func (a *Agent) reload() {
+	if a.reloader == nil {
+		return
+	}
+	cfg, err := a.reloader()
+	if err == nil {
+		var roots []*x509.Certificate
+		var pool *x509.CertPool
+		var hc *http.Client
+		if roots, pool, hc, err = trust(cfg); err == nil {
+			// 接続の仕方を差し替えていれば（テストで CA の名前を向け直すなど）、それを引き継ぐ
+			if old, ok := a.http.Transport.(*http.Transport); ok && old.DialContext != nil {
+				hc.Transport.(*http.Transport).DialContext = old.DialContext
+			}
+			a.mu.Lock()
+			a.cfg, a.roots, a.pool, a.http, a.client = cfg, roots, pool, hc, nil
+			a.mu.Unlock()
+			a.log.Info(i18n.T("設定を読み直した", "reloaded the configuration"), "roots", len(roots), "key_type", cfg.KeyType)
+			return
+		}
+	}
+	a.log.Error(i18n.T("設定を読み直せない（直前の設定で続ける）", "cannot reload the configuration (continuing with the previous one)"), "err", err)
+}

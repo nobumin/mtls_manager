@@ -111,6 +111,15 @@ func (c *Config) defaults() error {
 }
 
 // NewServerTLSConfig はクライアント証明書を必須にするサーバ用の tls.Config を作る。
+// CAFile（ルート CA）と証明書は、ファイルが変わると再起動なしで読み直す（ReloadInterval ごとに確かめる）。
+//
+// 返り値の VerifyConnection は差し替えない（相手の確認は AllowedPeers で指定する。独自の確認を足すなら、元の関数を呼んでから行う）。
+// 差し替えてもチェーンの検証は VerifyPeerCertificate に残るが、セッションの再開では呼ばれない。
+//
+// ルート CA を読み直せるよう tls パッケージの標準の検証を使わないので、接続の tls.ConnectionState.VerifiedChains は空になる
+// （ClientAuth は RequireAnyClientCert で、検証はこのパッケージが行う）。検証済みの相手の名前は PeerNames で、
+// 証明書の連なりは PeerCertificates で取る。CertificateRequest に受け入れる CA の名前（ClientCAs）も載らないので、
+// 複数の証明書を持つクライアント（ブラウザなど）は、どれを出すかを CA の名前では選べない。
 func NewServerTLSConfig(c Config) (*tls.Config, error) {
 	if err := c.defaults(); err != nil {
 		return nil, err
@@ -118,7 +127,7 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 	if len(c.AllowedPeers) == 0 && !c.AllowAnyPeer {
 		return nil, errors.New(i18n.T("mtls: サーバ側は AllowedPeers で接続を許可する相手を指定する（すべて許可するなら AllowAnyPeer）", "mtls: servers must specify allowed peers with AllowedPeers (use AllowAnyPeer to allow everyone)"))
 	}
-	pool, err := LoadCAPool(c.CAFile)
+	ca, err := newCAStore(c.CAFile, c.ReloadInterval, c.Logger)
 	if err != nil {
 		return nil, err
 	}
@@ -127,37 +136,58 @@ func NewServerTLSConfig(c Config) (*tls.Config, error) {
 		return nil, err
 	}
 	if c.TrustBundleFile != "" {
-		ts, err := newTrustStore(c, src)
+		ts, err := newTrustStore(c, src, ca)
 		if err != nil {
 			return nil, err
 		}
 		// チェーンの検証は VerifyConnection で行う（連携先のルートと範囲を、その時点のバンドルで確かめるため）。
 		return &tls.Config{
-			MinVersion:       c.MinVersion,
-			ClientAuth:       tls.RequireAnyClientCert,
-			GetCertificate:   src.GetCertificate,
-			VerifyConnection: ts.verifyConnection(true, c.AllowedPeers),
+			MinVersion:            c.MinVersion,
+			ClientAuth:            tls.RequireAnyClientCert,
+			GetCertificate:        src.GetCertificate,
+			VerifyPeerCertificate: ts.verifyRaw(true),
+			VerifyConnection:      ts.verifyConnection(true, c.AllowedPeers),
 		}, nil
 	}
-	cfg := &tls.Config{
-		MinVersion:     c.MinVersion,
-		ClientAuth:     tls.RequireAndVerifyClientCert,
-		ClientCAs:      pool,
-		GetCertificate: src.GetCertificate,
-	}
+	// ルート CA を読み直せるよう、標準の検証（ClientCAs は作った時点で固定）の代わりに、その時点のルート CA で確かめる。
+	// VerifyConnection（セッション再開でも呼ばれる）と VerifyPeerCertificate（返り値の VerifyConnection を
+	// 利用者が差し替えても、チェーンの検証が残るように）の両方に置く。
+	var peers func(tls.ConnectionState) error
 	if len(c.AllowedPeers) > 0 {
-		cfg.VerifyConnection = VerifyPeer(c.AllowedPeers)
+		peers = VerifyPeer(c.AllowedPeers)
 	}
-	return cfg, nil
+	return &tls.Config{
+		MinVersion:            c.MinVersion,
+		ClientAuth:            tls.RequireAnyClientCert,
+		GetCertificate:        src.GetCertificate,
+		VerifyPeerCertificate: ca.verifyRaw(x509.ExtKeyUsageClientAuth),
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if err := ca.verifyClient(cs); err != nil {
+				return err
+			}
+			if peers != nil {
+				return peers(cs)
+			}
+			return nil
+		},
+	}, nil
 }
 
 // NewClientTLSConfig はクライアント証明書を提示するクライアント用の tls.Config を作る。
-// 接続先のホスト名の検証は通常の TLS と同じく行う。
+// 接続先の証明書は、その時点のルート CA につながり、接続先のホスト名（tls.Config.ServerName、http.Client なら URL のホスト）に
+// 一致することを確かめる。ホスト名（DNS 名）で接続する（IP アドレスでの接続は拒否する）。
+// CAFile（ルート CA）と証明書は、ファイルが変わると再起動なしで読み直す（ReloadInterval ごとに確かめる）。
+//
+// 返り値の VerifyConnection は差し替えない（ホスト名の確認はここでしかしない。独自の確認を足すなら、元の関数を呼んでから行う）。
+// 差し替えてもチェーンの検証は VerifyPeerCertificate に残るが、ホスト名は確かめられなくなる。
+//
+// 標準の検証の代わりに確かめるので（InsecureSkipVerify）、接続の tls.ConnectionState.VerifiedChains は空になる。
+// 証明書の連なりは PeerCertificates で取る。
 func NewClientTLSConfig(c Config) (*tls.Config, error) {
 	if err := c.defaults(); err != nil {
 		return nil, err
 	}
-	pool, err := LoadCAPool(c.CAFile)
+	ca, err := newCAStore(c.CAFile, c.ReloadInterval, c.Logger)
 	if err != nil {
 		return nil, err
 	}
@@ -166,27 +196,42 @@ func NewClientTLSConfig(c Config) (*tls.Config, error) {
 		return nil, err
 	}
 	if c.TrustBundleFile != "" {
-		ts, err := newTrustStore(c, src)
+		ts, err := newTrustStore(c, src, ca)
 		if err != nil {
 			return nil, err
 		}
 		// 標準の検証の代わりに、VerifyConnection でホスト名を含めて検証する（Go の推奨する方法）。
 		return &tls.Config{
-			MinVersion:           c.MinVersion,
-			InsecureSkipVerify:   true,
-			GetClientCertificate: src.GetClientCertificate,
-			VerifyConnection:     ts.verifyConnection(false, c.AllowedPeers),
+			MinVersion:            c.MinVersion,
+			InsecureSkipVerify:    true,
+			GetClientCertificate:  src.GetClientCertificate,
+			VerifyPeerCertificate: ts.verifyRaw(false),
+			VerifyConnection:      ts.verifyConnection(false, c.AllowedPeers),
 		}, nil
 	}
-	cfg := &tls.Config{
-		MinVersion:           c.MinVersion,
-		RootCAs:              pool,
-		GetClientCertificate: src.GetClientCertificate,
-	}
+	// ルート CA を読み直せるよう、標準の検証（RootCAs は作った時点で固定）の代わりに、VerifyConnection で
+	// その時点のルート CA とホスト名を確かめる（Go の推奨する方法。InsecureSkipVerify は標準の検証だけを止める）。
+	// VerifyPeerCertificate にもチェーンの検証を置く（返り値の VerifyConnection を利用者が差し替えても、
+	// 信頼しない CA のサーバにつながらないように。ホスト名は VerifyConnection でしか確かめられない）。
+	var peers func(tls.ConnectionState) error
 	if len(c.AllowedPeers) > 0 {
-		cfg.VerifyConnection = VerifyPeer(c.AllowedPeers)
+		peers = VerifyPeer(c.AllowedPeers)
 	}
-	return cfg, nil
+	return &tls.Config{
+		MinVersion:            c.MinVersion,
+		InsecureSkipVerify:    true,
+		GetClientCertificate:  src.GetClientCertificate,
+		VerifyPeerCertificate: ca.verifyRaw(x509.ExtKeyUsageServerAuth),
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if err := ca.verifyServer(cs); err != nil {
+				return err
+			}
+			if peers != nil {
+				return peers(cs)
+			}
+			return nil
+		},
+	}, nil
 }
 
 // LoadCAPool はルート CA の証明書ファイルを読んでプールにする。OS の信頼ストアは使わない。
@@ -203,7 +248,8 @@ func LoadCAPool(path string) (*x509.CertPool, error) {
 }
 
 // VerifyPeer は相手の証明書の DNS 名がいずれかのパターンに一致することを確かめる関数を返す。
-// tls.Config.VerifyConnection に設定する。チェーンの検証は tls パッケージが先に済ませている前提。
+// tls.Config.VerifyConnection に設定する。チェーンの検証はしないので、検証を済ませた後に呼ぶ
+// （NewServerTLSConfig / NewClientTLSConfig は、AllowedPeers を指定するとチェーンの検証の後にこれを呼ぶ）。
 func VerifyPeer(patterns []string) func(tls.ConnectionState) error {
 	patterns = slices.Clone(patterns)
 	return func(cs tls.ConnectionState) error {
@@ -220,9 +266,13 @@ func VerifyPeer(patterns []string) func(tls.ConnectionState) error {
 }
 
 // PeerNames は検証済みの相手の DNS 名を返す（http.Request.TLS を渡す）。
-// アプリ側で相手ごとに処理を分けるときに使う。
+// アプリ側で相手ごとに処理を分けるときに使う。検証済みとは、tls パッケージの標準の検証（VerifiedChains）か、
+// このパッケージの tls.Config（NewServerTLSConfig など）の検証を通ったこと。どちらでもなければ nil を返す。
+// このパッケージの tls.Config で受けた接続に使う（VerifiedChains が空になるため）。検証しない別の tls.Config
+// （ClientAuth: RequestClientCert など）と同じプロセスで使う場合、その設定で受けた接続には使わない（同じ証明書を
+// このパッケージの設定で検証済みなら、名前を返してしまう）。
 func PeerNames(cs *tls.ConnectionState) []string {
-	if cs == nil || len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
+	if cs == nil || len(cs.PeerCertificates) == 0 || (len(cs.VerifiedChains) == 0 && !verified.has(cs.PeerCertificates[0])) {
 		return nil
 	}
 	out := make([]string, 0, len(cs.PeerCertificates[0].DNSNames))

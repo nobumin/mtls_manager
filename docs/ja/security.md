@@ -68,11 +68,11 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 末端の証明書は既定 24 時間 | mtls-agent の `key_type` を変えれば、次の更新（既定なら 1 日以内）で全サーバの鍵の種類が入れ替わる |
 | 鍵の種類の定義は 1 か所 | `internal/pki/keys.go`。ルート CA・中間 CA（`mtlsctl` の `-key-type`）と末端（`key_type`）で、同じ 6 種（ECDSA P-256 / P-384、RSA 2048 / 3072 / 4096、Ed25519）から選べる |
 | 中間 CA の入れ替え | ルート CA が同じなら、各サーバの作業なしで切り替えられる（[運用ガイド](operations.md#中間-ca-を更新する有効期限の前)） |
-| ルート CA の入れ替え | 新旧のルートを並べて信頼させ、切り替えてから古いほうを外す。通信は止まらない（[運用ガイド](operations.md#ルート-ca-を入れ替える)） |
+| ルート CA の入れ替え | 新旧のルートを並べて信頼させ、切り替えてから古いほうを外す。通信は止まらない。各サーバの作業は `ca_root` の差し替えと `systemctl reload mtls-agent` だけで、mtls-agent とアプリ（`mtls` ライブラリ）の再起動は要らない（方式が破られたときだけ、確立済みの接続を切るため最後にアプリを再起動する。[運用ガイド](operations.md#ルート-ca-を入れ替える)） |
 | 連携先のルート CA の入れ替え（連携版） | 古いルートの鍵で署名した予告で、連携を切らずに行える |
 | 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる |
 | 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（ハイブリッドか）・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
-| 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 1 分 |
+| 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 2 分 |
 
 ### 方針
 
@@ -85,7 +85,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 項目 | 予定 |
 | --- | --- |
 | 受け付ける方式を設定で狭める（例: RSA を止める）、ハイブリッド鍵交換を必須にする | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
-| ルート CA の入れ替えの手作業を減らす（mtls-agent と `mtls` ライブラリがルート CA を再起動なしで読み直す、`ca_root` を署名付きで配る）、有効期間の既定の見直し | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
+| `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | 耐量子の署名（ML-DSA）。証明書と TLS は Go 1.27 が対応済み。JWS（go-jose）・lego・nginx / OpenSSL の対応を確かめながら進める | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | 中間 CA の鍵の HSM / KMS 対応、ライブラリでの失効の確認 | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 
@@ -96,6 +96,9 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 - **相互接続の確認**: CI で、Go 標準の ACME クライアントと lego との相互接続を毎回試験しています。
 - **既定値は安全側**: EAB 必須、名前制約が無いと中間 CA に署名しない（明示すれば外せる）、`allowed_domains` 必須、
   TLS 1.3 以上（ライブラリ）、ワイルドカード証明書は発行しない。
+- **相手の証明書の検証は `mtls` ライブラリが行う**: ルート CA を再起動なしで読み直すため、`tls` パッケージの標準の検証（`ClientCAs` / `RootCAs` は作った時点で固定）を使わず、`VerifyConnection` と `VerifyPeerCertificate` でその時点のルート CA に照らします。
+  そのため接続の `VerifiedChains` は空になります。検証済みの相手の名前は `mtls.PeerNames` で、証明書の連なりは `PeerCertificates` で取ってください。
+  `PeerNames` は、このライブラリが検証した証明書を覚えておいて名前を返します（証明書の有効期限まで覚える。ルート CA や連携先が変わっても、確立済みの接続では名前を返し続ける）。検証しない別の `tls.Config` で受けた接続には使わないでください。
 - **秘密情報をリポジトリに入れない**: テストの鍵もその場で作り、CI の gitleaks で全履歴を検査します。
 
 ## 脆弱性を見つけたら
