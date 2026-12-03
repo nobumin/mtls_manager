@@ -47,6 +47,7 @@ The admin UI is shown in the language `mtls-ca` was started with (the browser's 
 | `intermediate_key` | (required) | Intermediate CA private key. **Must be 0600 or the CA refuses to start** |
 | `eab_file` | (required) | EAB key file (managed with `mtlsctl eab`). **Must be 0600.** Changes take effect without a restart |
 | `allowed_client_cidrs` | `[]` (no restriction) | Sources allowed to connect (CIDRs or IP addresses). Checked against the TCP peer; `X-Forwarded-For` is ignored |
+| `key_exchange` | `"default"` | TLS key exchange policy (ACME server and admin UI). `default` (Go defaults) / `hybrid` (post-quantum hybrid methods only) / `cnsa2` (only methods using ML-KEM-1024). `hybrid` / `cnsa2` use TLS 1.3 only (see the [operations guide](operations.md#limiting-key-exchange-to-post-quantum-methods-key_exchange)) |
 | `policy.allowed_domains` | (required) | Domains that may be issued (the domain and its subdomains). Must be within the intermediate's name constraints |
 | `policy.max_names_per_order` | `10` | Maximum names per certificate (1–100) |
 | `cert.validity` | `"24h"` | Lifetime of issued certificates (10m–90d). Capped at the intermediate's expiry; if the capped lifetime would be less than half of this value, issuance is refused (a signal to rotate the intermediate) |
@@ -108,6 +109,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <hex> [-reason 1]
 | `eab.hmac_file` | | HMAC key file (**must be 0600**). Can also be given via the `MTLS_AGENT_EAB_HMAC` environment variable. Not needed after registration |
 | `names` | (required) | Names (FQDNs) on the certificate. Must be allowed by the EAB key |
 | `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` (post-quantum signatures; peers need OpenSSL 3.5 or later; see the [operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)) |
+| `key_exchange` | `"default"` | TLS key exchange policy for connections to the CA. `default` / `hybrid` / `cnsa2` (same as `key_exchange` of mtls-ca). Applied by `systemctl reload` |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`, tls-alpn-01: `":443"` | Address opened only during validation |
 | `challenge.webroot` | | If set, http-01 writes response files into an existing web server's document root instead of listening |

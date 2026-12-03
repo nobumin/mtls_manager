@@ -579,12 +579,16 @@ func trust(cfg *config.Agent) ([]*x509.Certificate, *x509.CertPool, *http.Client
 		}
 		pool.AddCert(r)
 	}
+	tc := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	if err := pki.ApplyKeyExchange(tc, cfg.KeyExchange); err != nil {
+		return nil, nil, nil, err
+	}
 	hc := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			// 社内の CA へ直接つなぐ（環境変数のプロキシを経由しない）。
 			Proxy:               nil,
-			TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			TLSClientConfig:     tc,
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
 	}
@@ -613,7 +617,7 @@ func (a *Agent) reload() {
 			a.mu.Lock()
 			a.cfg, a.roots, a.pool, a.http, a.client = cfg, roots, pool, hc, nil
 			a.mu.Unlock()
-			a.log.Info(i18n.T("設定を読み直した", "reloaded the configuration"), "roots", len(roots), "key_type", cfg.KeyType)
+			a.log.Info(i18n.T("設定を読み直した", "reloaded the configuration"), "roots", len(roots), "key_type", cfg.KeyType, "key_exchange", cfg.KeyExchange)
 			return
 		}
 	}

@@ -71,7 +71,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | ルート CA の入れ替え | 新旧のルートを並べて信頼させ、切り替えてから古いほうを外す。通信は止まらない。各サーバの作業は `ca_root` の差し替えと `systemctl reload mtls-agent` だけで、mtls-agent とアプリ（`mtls` ライブラリ）の再起動は要らない（方式が破られたときだけ、確立済みの接続を切るため最後にアプリを再起動する。[運用ガイド](operations.md#ルート-ca-を入れ替える)） |
 | 連携先のルート CA の入れ替え（連携版） | 古いルートの鍵で署名した予告で、連携を切らずに行える |
 | 耐量子の署名（ML-DSA） | ルート CA・中間 CA・末端の鍵を ML-DSA（FIPS 204）にでき、ルート CA の入れ替えの手順で通信を止めずに移れる（[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)）。Go のアプリと、OpenSSL 3.5 以降の nginx・curl で使える。管理画面（ブラウザ）・連携版の署名・ACME のアカウント鍵はまだ使えない（連携版を使う間は、ルート CA・中間 CA とも従来の方式。ML-DSA だと mtls-ca が起動しない）。ML-DSA は TLS 1.3 だけで使え、ACME クライアントも ML-DSA への対応が要る（ACME サーバの証明書を中間 CA が署名するため） |
-| 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる |
+| 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる。設定 `key_exchange`（ライブラリは `KeyExchange`）で、従来の方式に落ちないよう耐量子の方式だけに限れる（`hybrid`、または CNSA 2.0 に合わせた `cnsa2`。[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。`GODEBUG=tlsmlkem=0` で既定から外されていれば、起動時に警告する |
 | 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（ハイブリッドか）・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
 | 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 2 分 |
 
@@ -85,7 +85,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 
 | 項目 | 予定 |
 | --- | --- |
-| 受け付ける方式を設定で狭める（例: RSA を止める）、ハイブリッド鍵交換を必須にする | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
+| 受け付ける方式を設定で狭める（例: RSA を止める）、止める方式を使っている相手の一覧 | [#17](https://github.com/nobumin/mtls_manager/issues/17) |
 | `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
 | 耐量子の署名（ML-DSA）の残り: JWS（ACME のアカウント鍵、連携版のトラストバンドル・予告の署名。go-jose の対応待ち）、管理画面をブラウザで使えるようにする | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | 中間 CA の鍵の HSM / KMS 対応、ライブラリでの失効の確認 | [#20](https://github.com/nobumin/mtls_manager/issues/20) |

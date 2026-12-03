@@ -366,6 +366,27 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   - nginx は、`ssl_ecdh_curve` を指定しなければ（既定の `auto`）OpenSSL の既定に従います。実際の方式は、`log_format` に `$ssl_curve`（nginx 1.21.5 以降）を足すと接続ごとに記録できます。
   - Go のアプリが受ける側なら、上の `LogConnection` のログで相手（curl・nginx）の方式が分かります。
 
+### 鍵交換を耐量子の方式に限る（`key_exchange`）
+
+既定（`default`）では、相手が耐量子の方式に対応していないと従来の方式に落ちます。全相手が対応したことを上の記録で確かめたら、
+従来の方式に落ちないように限れます。
+
+| 方針 | 使う方式 | 向いている場面 |
+| --- | --- | --- |
+| `default`（既定） | Go の既定（`X25519MLKEM768` などを優先し、相手が対応していなければ `X25519` などに落ちる） | 移行中 |
+| `hybrid` | 耐量子のハイブリッド方式だけ（`X25519MLKEM768`・`SecP256r1MLKEM768`・`SecP384r1MLKEM1024`） | 全相手がハイブリッドに対応した後。今のブラウザ・OpenSSL 3.5 以降もつながる |
+| `cnsa2` | ML-KEM-1024 を使う方式だけ（`SecP384r1MLKEM1024`・`MLKEM1024`）。米国の CNSA 2.0 に合わせる | CNSA 2.0 が求められる場合。`X25519MLKEM768` しか使えない相手（今の多くのブラウザ）とはつながらない |
+
+- 設定する場所:
+  - **mtls-ca**: `key_exchange`（ACME サーバと管理画面の両方に効く）。変えたら mtls-ca を再起動する。`cnsa2` にすると、管理画面を開けるブラウザが限られる。
+  - **mtls-agent**: `key_exchange`（CA への接続に効く）。`sudo systemctl reload mtls-agent` で反映される。CA を `hybrid` / `cnsa2` にする前に、全サーバの mtls-agent が対応した版（Go 1.27 以降でビルドしたもの）であることを確かめる。
+  - **Go のアプリ**: `mtls.Config` の `KeyExchange`（`"hybrid"` / `"cnsa2"`）。
+- `hybrid` / `cnsa2` は TLS 1.3 だけで使えます。mtls-ca・mtls-agent は TLS 1.3 だけにします。`mtls` ライブラリで `MinVersion` を TLS 1.2 にしているとエラーになります。
+- 限った後に対応していない相手からつなぐと、握手が失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば `default` に戻します。
+- **GODEBUG**: `GODEBUG=tlsmlkem=0`（または `tlssecpmlkem=0`）で、Go の既定から耐量子の方式を外せます。`default` のままこれが付いていると、
+  mtls-ca・mtls-agent・`mtls` ライブラリは起動時（設定を作るとき）に警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。
+  `hybrid` / `cnsa2` は方式を明示するので、GODEBUG の影響を受けません。
+
 ## バックアップ
 
 | 対象 | 場所 | 内容 |

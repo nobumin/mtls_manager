@@ -47,6 +47,7 @@
 | `intermediate_key` | （必須） | 中間 CA の秘密鍵。**0600 でなければ起動しない** |
 | `eab_file` | （必須） | EAB 鍵ファイル（`mtlsctl eab` で管理）。**0600 でなければ起動しない**。変更は再起動なしで反映される |
 | `allowed_client_cidrs` | `[]`（制限なし） | CA に接続できる送信元（CIDR または IP アドレス）。TCP の接続元で判定し、`X-Forwarded-For` は見ない |
+| `key_exchange` | `"default"` | TLS の鍵交換の方針（ACME サーバと管理画面）。`default`（Go の既定）/ `hybrid`（耐量子のハイブリッド方式だけ）/ `cnsa2`（ML-KEM-1024 を使う方式だけ）。`hybrid` / `cnsa2` は TLS 1.3 だけ（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)） |
 | `policy.allowed_domains` | （必須） | 発行してよいドメイン（そのドメイン自身とサブドメイン）。中間 CA の名前制約の範囲内であること |
 | `policy.max_names_per_order` | `10` | 1 枚の証明書に載せられる名前の上限（1〜100） |
 | `cert.validity` | `"24h"` | 発行する証明書の有効期間（10m〜90d）。中間 CA の期限で切り詰められる。切り詰めた結果がこの値の半分を下回る場合は発行を拒否する（中間 CA を更新する合図） |
@@ -108,6 +109,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
 | `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要 |
 | `names` | （必須） | 証明書に載せる名前（FQDN）。EAB 鍵で許可された名前であること |
 | `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87`（耐量子の署名。相手に OpenSSL 3.5 以降が要る。[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)） |
+| `key_exchange` | `"default"` | CA への接続の TLS の鍵交換の方針。`default` / `hybrid` / `cnsa2`（mtls-ca の `key_exchange` と同じ）。`systemctl reload` で反映される |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`、tls-alpn-01: `":443"` | 所有確認の間だけ開くアドレス |
 | `challenge.webroot` | | 指定すると http-01 で待ち受けず、既存の Web サーバの公開ディレクトリに応答ファイルを置く |

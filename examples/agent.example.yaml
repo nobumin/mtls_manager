@@ -27,6 +27,11 @@ names:
 #   ml-dsa-44, ml-dsa-65, ml-dsa-87 (耐量子の署名 / post-quantum signatures; OpenSSL 3.5+ on peers)
 key_type: "ecdsa-p256"
 
+# CA への接続の TLS の鍵交換 / TLS key exchange for connections to the CA:
+#   default（既定。Go の既定）, hybrid（耐量子のハイブリッドだけ / post-quantum hybrid only）,
+#   cnsa2（ML-KEM-1024 だけ / ML-KEM-1024 only）
+key_exchange: "default"
+
 challenge:
   # http-01（既定）または tls-alpn-01 / http-01 (default) or tls-alpn-01
   type: "http-01"

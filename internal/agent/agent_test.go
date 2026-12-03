@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -357,5 +359,29 @@ func TestObtainMLDSA(t *testing.T) {
 		if c.KeyType != want[i] || !strings.HasPrefix(c.Signature, "ML-DSA") {
 			t.Errorf("%s: 鍵 %s・署名 %s（鍵 %s・署名 ML-DSA のはず）", c.Role, c.KeyType, c.Signature, want[i])
 		}
+	}
+}
+
+// key_exchange の方針が CA（ACME サーバ）への接続に効く。cnsa2 でも取得でき、CA への接続は TLS 1.3 と ML-KEM-1024 の方式だけになる。
+func TestObtainKeyExchangeCNSA2(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ca := testca.Start(t, nil)
+	kid, _, hmacB64 := ca.AddEAB(t, web1)
+	cfg := newConfig(t, ca, kid, hmacB64)
+	cfg.KeyExchange = pki.KeyExchangeCNSA2
+	_, _, hc, err := trust(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := hc.Transport.(*http.Transport).TLSClientConfig
+	if tc.MinVersion != tls.VersionTLS13 || !slices.Equal(tc.CurvePreferences, []tls.CurveID{tls.SecP384r1MLKEM1024, tls.MLKEM1024}) {
+		t.Fatalf("CA への接続: MinVersion %x・方式 %v", tc.MinVersion, tc.CurvePreferences)
+	}
+	listen := freeAddr(t)
+	cfg.Challenge = config.AgentChallenge{Type: config.ChallengeHTTP01, Listen: listen}
+	ca.SetTarget(config.ChallengeHTTP01, listen)
+	if err := newAgent(t, cfg, ca).Obtain(ctx); err != nil {
+		t.Fatalf("Obtain: %v", err)
 	}
 }

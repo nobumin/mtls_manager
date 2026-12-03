@@ -10,6 +10,7 @@ import (
 
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/names"
+	"github.com/nobumin/mtls_manager/internal/pki"
 )
 
 // チャレンジの種類。
@@ -38,6 +39,10 @@ type CA struct {
 
 	// AllowedClientCIDRs は CA に接続できる送信元。空なら制限しない（非推奨）。
 	AllowedClientCIDRs []string `yaml:"allowed_client_cidrs"`
+
+	// KeyExchange は TLS の鍵交換の方針（ACME サーバと管理画面）。"default"（既定。Go の既定）/ "hybrid"（耐量子のハイブリッド方式だけ）/
+	// "cnsa2"（ML-KEM-1024 を使う方式だけ）。"hybrid" / "cnsa2" では TLS 1.3 だけになる。
+	KeyExchange string `yaml:"key_exchange"`
 
 	Policy     CAPolicy     `yaml:"policy"`
 	Cert       CACert       `yaml:"cert"`
@@ -169,6 +174,12 @@ func (c *CA) Complete() error {
 		}
 	}
 	if c.allowedPrefixes, err = parsePrefixes("allowed_client_cidrs", c.AllowedClientCIDRs); err != nil {
+		return err
+	}
+	if c.KeyExchange == "" {
+		c.KeyExchange = pki.KeyExchangeDefault
+	}
+	if _, err := pki.KeyExchangeCurves(c.KeyExchange); err != nil {
 		return err
 	}
 

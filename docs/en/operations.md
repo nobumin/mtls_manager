@@ -366,6 +366,27 @@ Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default wit
   - nginx follows OpenSSL's defaults unless `ssl_ecdh_curve` is set (the default is `auto`). To record the actual key exchange per connection, add `$ssl_curve` (nginx 1.21.5 and later) to `log_format`.
   - When a Go application is the receiving side, the `LogConnection` log above shows the peer's (curl's or nginx's) key exchange.
 
+### Limiting key exchange to post-quantum methods (`key_exchange`)
+
+By default (`default`), connections fall back to classical key exchange when the peer does not support post-quantum methods. Once the records above show that every peer supports them,
+you can stop the fallback.
+
+| Policy | Methods | When to use |
+| --- | --- | --- |
+| `default` (default) | Go's defaults (prefers `X25519MLKEM768` and others, falls back to `X25519` and others when the peer lacks support) | During migration |
+| `hybrid` | Post-quantum hybrid methods only (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) | After every peer supports hybrid methods. Current browsers and OpenSSL 3.5 or later can still connect |
+| `cnsa2` | Only methods using ML-KEM-1024 (`SecP384r1MLKEM1024`, `MLKEM1024`), matching the US CNSA 2.0 | When CNSA 2.0 is required. Peers that only support `X25519MLKEM768` (most current browsers) cannot connect |
+
+- Where to set it:
+  - **mtls-ca**: `key_exchange` (applies to both the ACME server and the admin UI). Restart mtls-ca after changing it. With `cnsa2`, fewer browsers can open the admin UI.
+  - **mtls-agent**: `key_exchange` (applies to connections to the CA). `sudo systemctl reload mtls-agent` applies it. Before setting the CA to `hybrid` / `cnsa2`, check that the mtls-agent on every server is a version with support (built with Go 1.27 or later).
+  - **Go applications**: `KeyExchange` in `mtls.Config` (`"hybrid"` / `"cnsa2"`).
+- `hybrid` / `cnsa2` work only with TLS 1.3. mtls-ca and mtls-agent then use TLS 1.3 only. In the `mtls` library, setting `MinVersion` to TLS 1.2 is an error.
+- Once limited, handshakes with peers that lack support fail (no fallback to classical methods). Check the peers' methods before limiting, and go back to `default` if there is a problem.
+- **GODEBUG**: `GODEBUG=tlsmlkem=0` (or `tlssecpmlkem=0`) removes post-quantum methods from Go's defaults. If it is set while the policy is `default`,
+  mtls-ca, mtls-agent and the `mtls` library log a warning at startup (when creating the configuration) ("post-quantum key exchange is disabled by GODEBUG").
+  `hybrid` / `cnsa2` list the methods explicitly, so GODEBUG does not affect them.
+
 ## Backup
 
 | Item | Location | Notes |

@@ -123,10 +123,15 @@ func run(configPath string) error {
 	go srv.RunCleanup(ctx, time.Hour)
 	go watchIntermediate(ctx, log, iss, cfg.Cert.Validity.D())
 
+	acmeTLS := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: self.GetCertificate}
+	if err := pki.ApplyKeyExchange(acmeTLS, cfg.KeyExchange); err != nil {
+		return err
+	}
+	warnKeyExchange(log, cfg.KeyExchange)
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: self.GetCertificate},
+		TLSConfig:         acmeTLS,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -184,6 +189,17 @@ func run(configPath string) error {
 
 // watchIntermediate は中間 CA の残りの有効期間を起動時と 1 日ごとに確かめ、近ければ警告する。
 // 残りが証明書の有効期間の半分を切ると発行を拒否するので、その前に気づけるようにする。
+// warnKeyExchange は、既定の鍵交換の方針で GODEBUG が耐量子の鍵交換を外しているときに警告する
+// （明示した方針〔hybrid / cnsa2〕は GODEBUG の影響を受けない）。
+func warnKeyExchange(log *slog.Logger, policy string) {
+	if policy != pki.KeyExchangeDefault {
+		return
+	}
+	if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 {
+		log.Warn(i18n.T("GODEBUG で耐量子の鍵交換が外されている。従来の方式でつながる（外すのをやめるか、key_exchange を hybrid にする）", "post-quantum key exchange is disabled by GODEBUG; connections use classical key exchange (stop disabling it, or set key_exchange to hybrid)"), "godebug", d)
+	}
+}
+
 func watchIntermediate(ctx context.Context, log *slog.Logger, iss *pki.Issuer, validity time.Duration) {
 	t := time.NewTicker(24 * time.Hour)
 	defer t.Stop()
