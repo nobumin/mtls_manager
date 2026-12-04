@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/cryptosigner"
 
 	"github.com/nobumin/mtls_manager/internal/i18n"
 	"github.com/nobumin/mtls_manager/internal/pki"
@@ -90,14 +92,29 @@ type VerifyOptions struct {
 	// SignerConstraints は署名者（中間 CA）の名前制約が一致すべき値（自分の中間 CA の名前制約）。
 	// 同じルートの下の、別の範囲の中間 CA が署名したバンドルを受け入れないため。
 	SignerConstraints []string
-	Now               time.Time
+	// RootKeys は受け付ける連携先のルート CA の鍵の種類（CA の algorithms.partner_root_keys）。空なら狭めない。
+	// CA がバンドルを作るときに使う（各サーバはバンドルを作った CA の判断に従うので、空のまま検証する）。
+	RootKeys []string
+	Now      time.Time
+}
+
+// CheckRootKey は連携先のルート CA の鍵の種類が、allowed（CA の algorithms.partner_root_keys）に含まれるかを確かめる。
+// allowed が空なら狭めない。連携情報・予告の取り込みと、トラストバンドルを作るときに使う。
+func CheckRootKey(root *x509.Certificate, allowed []string) error {
+	return pki.CheckAllowedKey(root.PublicKey, allowed, "algorithms.partner_root_keys")
 }
 
 // signingAlgs はバンドルの署名に使ってよいアルゴリズム。
-var signingAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.RS256, jose.PS256, jose.EdDSA}
+var signingAlgs = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.RS256, jose.PS256, jose.EdDSA, jose.MLDSA44, jose.MLDSA65, jose.MLDSA87}
 
 func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
-	switch k := key.Public().(type) {
+	return algForPublic(key.Public())
+}
+
+// algForPublic は、公開鍵の種類から連携版の署名（JWS）のアルゴリズムを返す。署名できない鍵の種類ならエラー。
+// 中間 CA（トラストバンドル）とルート CA（入れ替えの予告）の両方の確認に使う。
+func algForPublic(pub crypto.PublicKey) (jose.SignatureAlgorithm, error) {
+	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
 		switch k.Curve {
 		case elliptic.P256():
@@ -111,8 +128,24 @@ func algFor(key crypto.Signer) (jose.SignatureAlgorithm, error) {
 		return jose.RS256, nil
 	case ed25519.PublicKey:
 		return jose.EdDSA, nil
+	case *mldsa.PublicKey:
+		// ML-DSA（RFC 9964）。受け取る側（mtls-agent・連携先の mtls-ca）も、ML-DSA に対応した版（この版以降）が要る。
+		switch k.Parameters() {
+		case mldsa.MLDSA44():
+			return jose.MLDSA44, nil
+		case mldsa.MLDSA65():
+			return jose.MLDSA65, nil
+		case mldsa.MLDSA87():
+			return jose.MLDSA87, nil
+		}
 	}
-	return "", errors.New(i18n.T("中間 CA の鍵の種類に対応していない", "unsupported intermediate CA key type"))
+	return "", errors.New(i18n.T("連携版の署名に対応していない鍵の種類", "unsupported key type for federation signatures"))
+}
+
+// opaque は鍵を go-jose の OpaqueSigner に包む。go-jose は鍵の型（*ecdsa.PrivateKey など）で署名の方法を決めるので、
+// 外部の署名プロセス（HSM / KMS）のような crypto.Signer は、そのままでは渡せない。どの鍵も同じ経路で署名する。
+func opaque(key crypto.Signer) jose.OpaqueSigner {
+	return cryptosigner.Opaque(key)
 }
 
 // Sign はバンドルに中間 CA の鍵で署名する（x5c に中間 CA の証明書を入れる）。
@@ -126,7 +159,7 @@ func Sign(b *Bundle, inter *x509.Certificate, key crypto.Signer) (string, error)
 		return "", err
 	}
 	opts := (&jose.SignerOptions{}).WithHeader("x5c", []string{base64.StdEncoding.EncodeToString(inter.Raw)})
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, opts)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: opaque(key)}, opts)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +185,7 @@ func Verify(compact string, o VerifyOptions) (*Verified, error) {
 	if len(o.SignerConstraints) == 0 {
 		return nil, errors.New(i18n.T("自分の中間 CA の名前制約が無いので、バンドルの署名者を確かめられない", "your own intermediate CA has no name constraints, so the bundle signer cannot be checked"))
 	}
-	jws, err := jose.ParseSigned(compact, signingAlgs)
+	jws, err := jose.ParseSignedCompact(compact, signingAlgs)
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("トラストバンドルを解釈できない: %w", "cannot parse the trust bundle: %w"), err)
 	}
@@ -223,6 +256,9 @@ func checkPartner(p BundlePartner, o VerifyOptions, accepted [][]string) (Truste
 	if !FingerprintEqual(p.RootSHA256, Fingerprint(root)) {
 		return TrustedPartner{}, i18n.T("指紋がルート CA の証明書と一致しない", "the fingerprint does not match the root CA certificate")
 	}
+	if err := CheckRootKey(root, o.RootKeys); err != nil {
+		return TrustedPartner{}, err.Error()
+	}
 	for _, own := range o.OwnRoots {
 		if own.Equal(root) {
 			return TrustedPartner{}, i18n.T("自分のルート CA と同じ", "same as your own root CA")
@@ -252,6 +288,9 @@ func checkPartner(p BundlePartner, o VerifyOptions, accepted [][]string) (Truste
 		if !FingerprintEqual(p.NextRootSHA256, Fingerprint(next)) {
 			return TrustedPartner{}, i18n.T("次のルートの指紋が証明書と一致しない", "the next root fingerprint does not match the certificate")
 		}
+		if err := CheckRootKey(next, o.RootKeys); err != nil {
+			return TrustedPartner{}, i18n.T("次のルート: ", "next root: ") + err.Error()
+		}
 		for _, own := range o.OwnRoots {
 			if own.Equal(next) {
 				return TrustedPartner{}, i18n.T("次のルートが自分のルート CA と同じ", "the next root is the same as your own root CA")
@@ -271,6 +310,7 @@ type Builder struct {
 	ownRoots []*x509.Certificate
 	ownScope []string
 	validity time.Duration
+	rootKeys []string
 	log      *slog.Logger
 
 	mu         sync.Mutex
@@ -282,13 +322,24 @@ type Builder struct {
 }
 
 // NewBuilder は Builder を作る。エポックは起動ごとに変わる（バックアップからの復旧で連番が戻っても、
-// 各サーバは発行時刻の新しさで受け入れられる。設計 8-1）。
-func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoots []*x509.Certificate, validity time.Duration, log *slog.Logger) (*Builder, error) {
+// 各サーバは発行時刻の新しさで受け入れられる。設計 8-1）。rootKeys は受け付ける連携先のルート CA の鍵の種類
+// （CA の algorithms.partner_root_keys。空なら狭めない）で、これ以外の連携先はバンドルに入れない。
+func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoots []*x509.Certificate, validity time.Duration, rootKeys []string, log *slog.Logger) (*Builder, error) {
 	if validity == 0 {
 		validity = DefaultBundleValidity
 	}
 	if validity < MinBundleValidity || validity > MaxBundleValidity {
 		return nil, fmt.Errorf(i18n.T("トラストバンドルの有効期限は %s〜%s", "the trust bundle validity must be %s to %s"), MinBundleValidity, MaxBundleValidity)
+	}
+	// 署名できない鍵なら、起動の時点で止める（最初のバンドルを作るときまで気づけないため）。
+	if _, err := algFor(key); err != nil {
+		return nil, err
+	}
+	// ルート CA も確かめる（次のルート CA の入れ替えの予告には、今のルート CA の鍵で署名するため）。
+	for _, r := range ownRoots {
+		if _, err := algForPublic(r.PublicKey); err != nil {
+			return nil, fmt.Errorf(i18n.T("ルート CA: %w", "root CA: %w"), err)
+		}
 	}
 	if log == nil {
 		log = slog.Default()
@@ -307,7 +358,7 @@ func NewBuilder(store *Store, inter *x509.Certificate, key crypto.Signer, ownRoo
 	}
 	return &Builder{
 		store: store, inter: inter, key: key, ownRoots: ownRoots, ownScope: ownScope,
-		validity: validity, log: log, epoch: hex.EncodeToString(e),
+		validity: validity, rootKeys: rootKeys, log: log, epoch: hex.EncodeToString(e),
 	}, nil
 }
 
@@ -343,9 +394,14 @@ func (b *Builder) Current(now time.Time) (string, string, error) {
 		}
 		bp := BundlePartner{ID: p.ID, RootCert: p.RootCert, RootSHA256: p.RootSHA256, Domains: p.Domains, Expires: p.Expires}
 		if p.NextState == NextActive {
-			bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			// 次のルートだけが受け付けない鍵の種類なら、次のルートだけを外す（今のルートで通信を続ける）。
+			if err := checkNextRootKey(p.NextRootCert, b.rootKeys); err != nil {
+				b.log.Warn(i18n.T("連携先の次のルートをトラストバンドルに入れない", "not including a partner's next root in the trust bundle"), "category", "audit", "partner", p.ID, "reason", err.Error())
+			} else {
+				bp.NextRootCert, bp.NextRootSHA256 = p.NextRootCert, p.NextRootSHA256
+			}
 		}
-		if _, reason := checkPartner(bp, VerifyOptions{OwnRoots: b.ownRoots, OwnScope: b.ownScope, Now: now}, accepted); reason != "" {
+		if _, reason := checkPartner(bp, VerifyOptions{OwnRoots: b.ownRoots, OwnScope: b.ownScope, RootKeys: b.rootKeys, Now: now}, accepted); reason != "" {
 			b.log.Warn(i18n.T("連携先をトラストバンドルに入れない", "not including a partner in the trust bundle"), "category", "audit", "partner", p.ID, "reason", reason)
 			continue
 		}
@@ -378,3 +434,6 @@ func DummyRootPEM() ([]byte, error) {
 	}
 	return pki.EncodeCertsPEM(root), nil
 }
+
+// RootKeys は受け付ける連携先のルート CA の鍵の種類（空なら狭めない）を返す。
+func (b *Builder) RootKeys() []string { return slices.Clone(b.rootKeys) }

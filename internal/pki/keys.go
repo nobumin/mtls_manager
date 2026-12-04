@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -25,10 +26,18 @@ const (
 	KeyRSA3072   = "rsa-3072"
 	KeyRSA4096   = "rsa-4096"
 	KeyEd25519   = "ed25519"
+	// ML-DSA（FIPS 204）は耐量子の署名。数字が大きいほど強く、署名と公開鍵が大きい（ML-DSA-65 で証明書 1 枚が約 7 KB）。
+	// CNSA 2.0 は ML-DSA-87 を求める。
+	KeyMLDSA44 = "ml-dsa-44"
+	KeyMLDSA65 = "ml-dsa-65"
+	KeyMLDSA87 = "ml-dsa-87"
 )
 
 // KeyTypes は指定可能な鍵の種類の一覧。
-var KeyTypes = []string{KeyECDSAP256, KeyECDSAP384, KeyRSA2048, KeyRSA3072, KeyRSA4096, KeyEd25519}
+var KeyTypes = []string{KeyECDSAP256, KeyECDSAP384, KeyRSA2048, KeyRSA3072, KeyRSA4096, KeyEd25519, KeyMLDSA44, KeyMLDSA65, KeyMLDSA87}
+
+// mldsaParams は ML-DSA の鍵の種類とパラメータの対応。
+var mldsaParams = map[string]mldsa.Parameters{KeyMLDSA44: mldsa.MLDSA44(), KeyMLDSA65: mldsa.MLDSA65(), KeyMLDSA87: mldsa.MLDSA87()}
 
 // GenerateKey は指定の種類の鍵を生成する。
 func GenerateKey(keyType string) (crypto.Signer, error) {
@@ -46,6 +55,8 @@ func GenerateKey(keyType string) (crypto.Signer, error) {
 	case KeyEd25519:
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 		return k, err
+	case KeyMLDSA44, KeyMLDSA65, KeyMLDSA87:
+		return mldsa.GenerateKey(mldsaParams[keyType])
 	default:
 		return nil, fmt.Errorf(i18n.T("未対応の鍵の種類 %q（%v のいずれか）", "unsupported key type %q (one of %v)"), keyType, KeyTypes)
 	}
@@ -68,6 +79,12 @@ func KeyTypeOf(pub crypto.PublicKey) string {
 		return fmt.Sprintf("rsa-%d", k.N.BitLen())
 	case ed25519.PublicKey:
 		return KeyEd25519
+	case *mldsa.PublicKey:
+		for t, p := range mldsaParams {
+			if k.Parameters() == p {
+				return t
+			}
+		}
 	}
 	return "unknown"
 }
@@ -81,6 +98,12 @@ func IsHybridKeyExchange(id tls.CurveID) bool {
 		return true
 	}
 	return false
+}
+
+// IsPostQuantumKeyExchange は、TLS の鍵交換が耐量子の方式（ハイブリッド方式と ML-KEM 単体）かを返す。
+// 通信を保存しておき後で解読する攻撃に備えられているかの棚卸しに使う（表示・記録用）。
+func IsPostQuantumKeyExchange(id tls.CurveID) bool {
+	return IsHybridKeyExchange(id) || id == tls.MLKEM1024
 }
 
 // CheckPublicKey は証明書に載せてよい公開鍵か（種類と強度）を確かめる。
@@ -98,6 +121,8 @@ func CheckPublicKey(pub crypto.PublicKey) error {
 		}
 		return nil
 	case ed25519.PublicKey:
+		return nil
+	case *mldsa.PublicKey:
 		return nil
 	default:
 		return fmt.Errorf(i18n.T("未対応の鍵 %T", "unsupported key %T"), pub)

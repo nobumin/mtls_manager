@@ -49,8 +49,13 @@ type CA struct {
 // Start は CA を起動する。チャレンジの接続先は SetTarget で差し替える（名前解決をしない）。
 func Start(t testing.TB, mutate func(*config.CA)) *CA {
 	t.Helper()
+	return StartWithIssuer(t, NewIssuer(t, Domain), mutate)
+}
+
+// StartWithIssuer は、指定の中間 CA（ML-DSA など）で CA を起動する。
+func StartWithIssuer(t testing.TB, iss *pki.Issuer, mutate func(*config.CA)) *CA {
+	t.Helper()
 	dir := t.TempDir()
-	iss := NewIssuer(t, Domain)
 	ca := &CA{Issuer: iss, Dir: dir, targets: map[string]string{}}
 
 	ca.RootFile = filepath.Join(dir, "root.crt")
@@ -128,7 +133,7 @@ func Start(t testing.TB, mutate func(*config.CA)) *CA {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, cfg.Federation.BundleValidity.D(), logger); err != nil {
+		if fed, err = federation.NewBuilder(st, iss.Cert, iss.Key, []*x509.Certificate{iss.Root}, cfg.Federation.BundleValidity.D(), cfg.Algorithms.PartnerRootKeys, logger); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -230,7 +235,13 @@ func NewIssuer(t testing.TB, permitted ...string) *pki.Issuer {
 // NewIssuerWithRootKey は NewIssuer と同じで、ルート CA の鍵も返す（ルート CA の入れ替えの予告の試験用）。
 func NewIssuerWithRootKey(t testing.TB, permitted ...string) (*pki.Issuer, crypto.Signer) {
 	t.Helper()
-	rootKey, err := pki.GenerateKey(pki.KeyECDSAP256)
+	return NewIssuerWithKeyTypes(t, pki.KeyECDSAP256, pki.KeyECDSAP256, permitted...)
+}
+
+// NewIssuerWithKeyTypes は、ルート CA と中間 CA の鍵の種類を指定して作る（ML-DSA など、方式ごとの試験用）。ルート CA の鍵も返す。
+func NewIssuerWithKeyTypes(t testing.TB, rootKeyType, interKeyType string, permitted ...string) (*pki.Issuer, crypto.Signer) {
+	t.Helper()
+	rootKey, err := pki.GenerateKey(rootKeyType)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +249,7 @@ func NewIssuerWithRootKey(t testing.TB, permitted ...string) (*pki.Issuer, crypt
 	if err != nil {
 		t.Fatal(err)
 	}
-	interKey, err := pki.GenerateKey(pki.KeyECDSAP256)
+	interKey, err := pki.GenerateKey(interKeyType)
 	if err != nil {
 		t.Fatal(err)
 	}

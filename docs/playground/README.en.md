@@ -163,7 +163,7 @@ docker compose exec server-b curl --cacert /etc/mtls-agent/tls/ca.pem --cert /et
 Remove the certificate (`--cert` / `--key`) to see both refuse the connection.
 
 server-a (the Go application) logs the algorithms used by every connection whose handshake completed (`mtls.ObserveConnState` and `mtls.LogConnection`).
-server-b's curl uses OpenSSL 3.0 from Debian 12, so the key exchange shows as classical (`key_exchange=X25519 hybrid_key_exchange=false`).
+server-b's curl uses OpenSSL 3.0 from Debian 12, so the key exchange shows as classical (`key_exchange=X25519 post_quantum_key_exchange=false`).
 Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` ([operations guide](../en/operations.md#checking-the-algorithms-in-use)).
 
 ```bash
@@ -273,6 +273,31 @@ You can also revoke a certificate under "Issued certificates".
 > mtls_manager limits exposure with short certificate lifetimes. Even a revoked certificate is accepted by the Go application and nginx until it
 > expires ([operations guide](../en/operations.md#revoking-a-certificate)). After revoking, start over from 6. Clean up to try again.
 
+### Drilling a root CA rotation
+
+You can drill replacing the root CA with a different algorithm, as if the current one were broken ([operations guide](../en/operations.md#when-an-algorithm-is-broken)).
+After each stage, `./check.sh` runs to confirm that communication never stops.
+
+```bash
+./rotate-root.sh              # ECDSA → RSA (root rsa-4096; intermediate, servers and administrator rsa-3072)
+./rotate-root.sh ecdsa-p384   # rotate again back to ECDSA (root ecdsa-p384; intermediate, servers and administrator ecdsa-p256)
+```
+
+| Stage | What it does | Time since start (example) |
+| --- | --- | --- |
+| 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
+| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (change `ca_root` and send SIGHUP to mtls-agent; mtls-agent renews and writes both roots into `ca.pem`, and the Go application reloads them within 30 seconds) | 38 seconds |
+| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away with a key of the new algorithm (the admin UI accepts only certificates from the new hierarchy) | 42 seconds |
+| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now with SIGHUP | 76 seconds |
+| 5/5 | Remove the old root CA (change `ca_root` and send SIGHUP) | 113 seconds |
+
+server-a and server-b are never restarted (SIGHUP is the same as `systemctl reload mtls-agent`). Most of the time is waiting for the Go application to reload its certificate and root CA files (30 seconds each time).
+At the end, `mtls-agent check` shows that the key type and signature of the certificates of server-a and the administrator use the new algorithm.
+
+> If you go to stage 3/5 without sending SIGHUP in stage 2/5 (only replacing the `ca_root` file), `ca.pem` still holds only the old root, so peers that received certificates from the new root are rejected and communication stops.
+> The root CA changes, so to open the admin UI, import the new `out/root.crt` and `out/admin.p12` into your browser again.
+
+
 ## 6. Clean up
 
 Remove the containers, the volumes (CA, keys, certificates) and the images that were built:
@@ -309,5 +334,5 @@ To try again, start over from [1. Start](#1-start).
 | You could open the admin UI yesterday but not today (certificate error) | The administrator's certificate expires in 24 hours. Run `./renew-admin.sh` and import the new `out/admin.p12` ([5.](#renewing-the-administrators-certificate-it-expires-in-24-hours)) |
 | The browser cannot find `ca.playground.internal` | Check the hosts entry from 4-1 |
 | After rebuilding the environment you cannot get into the admin UI (certificate error) | Rebuilding creates a new root CA. Remove the old administrator's certificate and root CA from your browser / OS, and import the new `out/admin.p12` and `out/root.crt` |
-| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh` |
+| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh rotate-root.sh` |
 | Messages are in Japanese | Run `export MTLS_LANG=en` in the shell you use. If the containers are already running, run `docker compose up -d` again so they pick it up |

@@ -26,8 +26,8 @@ import (
 
 // trustStore は自分のルート CA と、検証を通った連携先を持つ。
 type trustStore struct {
-	ownRoots   []*x509.Certificate
-	ownPool    *x509.CertPool
+	// ca は自分のルート CA（CAFile）。ファイルが変わると読み直す（ルート CA の入れ替え）。
+	ca         *caStore
 	bundleFile string
 	ownDomains []string
 	src        *Source
@@ -41,20 +41,8 @@ type trustStore struct {
 	expired   bool
 }
 
-func newTrustStore(c Config, src *Source) (*trustStore, error) {
-	data, err := os.ReadFile(c.CAFile)
-	if err != nil {
-		return nil, err
-	}
-	roots, err := parseCerts(data)
-	if err != nil {
-		return nil, fmt.Errorf("mtls: %s: %w", c.CAFile, err)
-	}
-	pool := x509.NewCertPool()
-	for _, r := range roots {
-		pool.AddCert(r)
-	}
-	t := &trustStore{ownRoots: roots, ownPool: pool, bundleFile: c.TrustBundleFile, ownDomains: c.OwnDomains, src: src, interval: c.ReloadInterval, log: c.Logger}
+func newTrustStore(c Config, src *Source, ca *caStore) (*trustStore, error) {
+	t := &trustStore{ca: ca, bundleFile: c.TrustBundleFile, ownDomains: c.OwnDomains, src: src, interval: c.ReloadInterval, log: c.Logger}
 	t.reload(time.Now())
 	return t, nil
 }
@@ -153,12 +141,13 @@ func (t *trustStore) load(now time.Time) (*federation.Verified, error) {
 	if err != nil {
 		return nil, err
 	}
-	scope, err := federation.OwnScope(inter, t.ownPool, t.ownDomains)
+	ownRoots, ownPool := t.ca.current()
+	scope, err := federation.OwnScope(inter, ownPool, t.ownDomains)
 	if err != nil {
 		return nil, err
 	}
 	return federation.Verify(strings.TrimSpace(string(data)), federation.VerifyOptions{
-		OwnRoots: t.ownRoots, OwnScope: scope, SignerConstraints: inter.PermittedDNSDomains, Now: now,
+		OwnRoots: ownRoots, OwnScope: scope, SignerConstraints: inter.PermittedDNSDomains, Now: now,
 	})
 }
 
@@ -186,60 +175,18 @@ func (t *trustStore) ownIntermediate() (*x509.Certificate, error) {
 func (t *trustStore) verifyConnection(server bool, allowed []string) func(tls.ConnectionState) error {
 	allowed = slices.Clone(allowed)
 	return func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 {
-			return errors.New(i18n.T("mtls: 相手が証明書を提示しなかった", "mtls: the peer presented no certificate"))
-		}
 		// クライアント側の ServerName は SNI に載せた名前で、IP アドレスに接続すると空になる（Go は IP を SNI に載せない）。
 		// 空のまま検証するとホスト名を確かめないことになるので、拒否する。
 		if !server && cs.ServerName == "" {
 			return errors.New(i18n.T("mtls: 連携版のクライアントは、ホスト名（DNS 名）で接続する（IP アドレスでの接続はホスト名を確かめられない。tls.Config.ServerName を指定する）", "mtls: federation clients must connect by host name (DNS name); a connection by IP address cannot check the host name (set tls.Config.ServerName)"))
 		}
-		leaf := cs.PeerCertificates[0]
-		inters := x509.NewCertPool()
-		for _, c := range cs.PeerCertificates[1:] {
-			inters.AddCert(c)
-		}
-		partners := t.partners(time.Now())
-		roots := t.ownPool.Clone()
-		for _, p := range partners {
-			for _, r := range p.Roots {
-				roots.AddCert(r)
-			}
-		}
-		opts := x509.VerifyOptions{Roots: roots, Intermediates: inters, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+		dnsName := ""
 		if !server {
-			opts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-			opts.DNSName = cs.ServerName
+			dnsName = cs.ServerName
 		}
-		chains, err := leaf.Verify(opts)
+		viaOwn, err := t.verifyChain(cs.PeerCertificates, server, dnsName)
 		if err != nil {
-			return fmt.Errorf(i18n.T("mtls: 相手の証明書を検証できない: %w", "mtls: cannot verify the peer certificate: %w"), err)
-		}
-		var reasons []string
-		viaOwn, viaPartner := false, false
-		for _, chain := range chains {
-			root := chain[len(chain)-1]
-			if slices.ContainsFunc(t.ownRoots, root.Equal) {
-				viaOwn = true
-				break
-			}
-			for _, p := range partners {
-				if !slices.ContainsFunc(p.Roots, root.Equal) {
-					continue
-				}
-				if err := federation.CheckPeer(leaf, p.Domains); err != nil {
-					reasons = append(reasons, fmt.Sprintf(i18n.T("連携先 %s: %v", "partner %s: %v"), p.ID, err))
-					continue
-				}
-				viaPartner = true
-			}
-		}
-		accepted := viaOwn || viaPartner
-		if !accepted {
-			if len(reasons) == 0 {
-				reasons = append(reasons, i18n.T("信頼するルート CA につながらない", "does not chain to a trusted root CA"))
-			}
-			return fmt.Errorf(i18n.T("mtls: 相手 %v を受け入れない（%s）", "mtls: rejecting peer %v (%s)"), leaf.DNSNames, strings.Join(reasons, "、"))
+			return err
 		}
 		if len(allowed) > 0 {
 			return VerifyPeer(allowed)(cs)
@@ -247,10 +194,79 @@ func (t *trustStore) verifyConnection(server bool, allowed []string) func(tls.Co
 		// AllowAnyPeer（サーバ側で AllowedPeers が空）は、自分のルートにつながる相手だけに効く。
 		// 連携先の相手は、必ず AllowedPeers に一致すること（信頼が黙って組織の外へ広がらないように）。
 		if server && !viaOwn {
-			return fmt.Errorf(i18n.T("mtls: 連携先の相手 %v は AllowedPeers に一致しない（AllowAnyPeer は自分の組織の相手にだけ効く）", "mtls: partner peer %v does not match AllowedPeers (AllowAnyPeer applies only to peers of your own organization)"), leaf.DNSNames)
+			return fmt.Errorf(i18n.T("mtls: 連携先の相手 %v は AllowedPeers に一致しない（AllowAnyPeer は自分の組織の相手にだけ効く）", "mtls: partner peer %v does not match AllowedPeers (AllowAnyPeer applies only to peers of your own organization)"), cs.PeerCertificates[0].DNSNames)
 		}
 		return nil
 	}
+}
+
+// verifyRaw は tls.Config.VerifyPeerCertificate に設定する関数を返す。チェーンと連携先の範囲だけを確かめる
+// （ホスト名は確かめない。返り値の VerifyConnection を利用者が差し替えても、信頼しない相手を受け入れないように）。
+func (t *trustStore) verifyRaw(server bool) func([][]byte, [][]*x509.Certificate) error {
+	return func(raw [][]byte, _ [][]*x509.Certificate) error {
+		certs, err := parseRaw(raw)
+		if err != nil {
+			return err
+		}
+		_, err = t.verifyChain(certs, server, "")
+		return err
+	}
+}
+
+// verifyChain は、certs（先頭が相手の証明書）が自分のルート CA、または連携先のルート CA（範囲の内に限る）に
+// つながることを確かめる。viaOwn は自分のルート CA につながったかどうか。dnsName が空でなければホスト名も確かめる。
+func (t *trustStore) verifyChain(certs []*x509.Certificate, server bool, dnsName string) (viaOwn bool, err error) {
+	if len(certs) == 0 {
+		return false, errors.New(i18n.T("mtls: 相手が証明書を提示しなかった", "mtls: the peer presented no certificate"))
+	}
+	leaf := certs[0]
+	inters := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		inters.AddCert(c)
+	}
+	partners := t.partners(time.Now())
+	ownRoots, ownPool := t.ca.current()
+	roots := ownPool.Clone()
+	for _, p := range partners {
+		for _, r := range p.Roots {
+			roots.AddCert(r)
+		}
+	}
+	opts := x509.VerifyOptions{Roots: roots, Intermediates: inters, DNSName: dnsName, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	if !server {
+		opts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	}
+	chains, err := leaf.Verify(opts)
+	if err != nil {
+		return false, fmt.Errorf(i18n.T("mtls: 相手の証明書を検証できない: %w", "mtls: cannot verify the peer certificate: %w"), err)
+	}
+	var reasons []string
+	viaPartner := false
+	for _, chain := range chains {
+		root := chain[len(chain)-1]
+		if slices.ContainsFunc(ownRoots, root.Equal) {
+			verified.add(leaf)
+			return true, nil
+		}
+		for _, p := range partners {
+			if !slices.ContainsFunc(p.Roots, root.Equal) {
+				continue
+			}
+			if err := federation.CheckPeer(leaf, p.Domains); err != nil {
+				reasons = append(reasons, fmt.Sprintf(i18n.T("連携先 %s: %v", "partner %s: %v"), p.ID, err))
+				continue
+			}
+			viaPartner = true
+		}
+	}
+	if !viaPartner {
+		if len(reasons) == 0 {
+			reasons = append(reasons, i18n.T("信頼するルート CA につながらない", "does not chain to a trusted root CA"))
+		}
+		return false, fmt.Errorf(i18n.T("mtls: 相手 %v を受け入れない（%s）", "mtls: rejecting peer %v (%s)"), leaf.DNSNames, strings.Join(reasons, "、"))
+	}
+	verified.add(leaf)
+	return false, nil
 }
 
 // nextCert は PEM の次の証明書を返す（無ければ nil）。

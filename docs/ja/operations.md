@@ -79,15 +79,70 @@ EAB 鍵に許可された名前の範囲内なら、mtls-agent の設定の `nam
 
 古い中間 CA で発行した証明書は有効期限まで使え、各サーバは次の更新で新しい中間 CA の証明書に切り替わります。
 
+## 中間 CA の鍵を HSM / KMS に置く（intermediate_signer）
+
+既定では、中間 CA の鍵は CA サーバのファイル（0600）です。CA サーバが侵害されると鍵ごと持ち出され、別の場所で名前制約の範囲内の証明書を作られます。
+鍵を HSM / KMS に置くと、鍵は持ち出せなくなります（侵害されている間に署名させられることは防げませんが、侵害を止めれば偽造も止まります）。
+
+mtls-ca は HSM / KMS の API を直接は呼びません。設定 `intermediate_signer` で指定した**コマンド**を署名のたびに起動し、標準入力で署名する内容を渡し、標準出力で署名を受け取ります。
+HSM / KMS とつなぐコマンドは利用者が用意します（製品ごとの違い〔PKCS#11・クラウドの KMS など〕をコマンドの側に閉じ込め、mtls-ca の依存を増やさないため）。
+
+- 入出力の形式は `internal/extsigner` のパッケージの説明にあります。見本 `examples/extsigner` は PEM の鍵ファイルで署名するもので、入出力の確かめと、コマンドを書くときのひな形に使えます（本番の鍵の保管には使わない）。
+- mtls-ca は受け取った署名を、中間 CA の証明書の公開鍵で必ず検証してから使います。起動の時点でも試しに 1 回署名させ、検証できなければ起動しません（鍵の取り違え・コマンドの誤りに起動時に気づける）。
+- コマンドは実体のファイルの絶対パスで指定します（シンボリックリンクは使えない）。ファイルと、それを置いたディレクトリから `/` までの各段が、root か mtls-ca の利用者の所有で、group / other が書けないこと（sticky ビットのあるディレクトリは例外。途中の段が `/bin` のようなシンボリックリンクなら、リンクの先の各段も確かめる）。コマンドを差し替えられると、HSM / KMS の鍵でどんな内容にも署名させられ、正しい鍵の署名なので mtls-ca も気づけないため。署名のたびに確かめます。`root` の所有の `/usr/local/bin` に置けば満たせます。
+- 標準エラーの先頭は mtls-ca のエラーの表示（ログ）に含まれます。コマンドは標準エラーに秘密を書かないでください。
+- 中間 CA の鍵では、末端の証明書・CRL・CA 自身のサーバ証明書・連携版のトラストバンドルに署名します。署名の回数は、証明書の発行の回数と同じくらいです（既定の 24 時間の証明書なら、サーバ 1 台につき 1 日に 1〜2 回）。
+
+手順（中間 CA の更新と同じ流れで、鍵を HSM / KMS の中で作ります）:
+
+1. HSM / KMS の中で鍵を作り、その公開鍵の CSR を作る（HSM / KMS の道具を使う。`mtlsctl intermediate csr` は鍵をファイルに作るので使わない）。
+   鍵の種類は、HSM / KMS が対応しているもの（ML-DSA に対応した製品なら `ml-dsa-65` など）。
+2. オフラインの端末で署名する（[導入手順の 3-2.](getting-started.md#3-2-オフラインの端末-署名する)）。
+3. 署名のコマンドを置く（例 `/usr/local/bin/hsm-sign`。`root` の所有で `0755`）。
+4. `config.yaml` の `intermediate_key` を消し、次を書いて `sudo systemctl restart mtls-ca`。起動のログに `intermediate_signer=true` が出ます。
+
+   ```yaml
+   intermediate_cert: "/etc/mtls-ca/2028/intermediate.crt"
+   intermediate_signer:
+     command: ["/usr/local/bin/hsm-sign", "--key", "mtls-intermediate-2028"]
+     timeout: "10s"
+   ```
+
+**ファイルの鍵にも戻せます**（`intermediate_signer` を消し、`intermediate_key` を書く）。HSM / KMS の耐量子の署名（ML-DSA）への対応は製品しだいです。
+HSM / KMS が対応していない方式へ急いで移る必要があるとき（[暗号の方式が破られたとき](#暗号の方式が破られたとき)）は、その方式の中間 CA をファイルの鍵で作り、一時的にファイルの鍵で運用できます（方式の切り替えを HSM / KMS の対応待ちにしない）。
+
 ## ルート CA を入れ替える
 
-ルート CA の鍵が漏れた疑いがある場合や、有効期限が近い場合に行います。全サーバに手を入れる作業です。
+ルート CA の有効期限が近い場合、鍵が漏れた疑いがある場合、暗号の方式が破られた場合（[次の節](#暗号の方式が破られたとき)）に行います。全サーバに手を入れる作業です。
 
-1. オフラインの端末で新しいルート CA を作る。
-2. **新旧のルート CA を 1 つのファイルに並べたもの**を、全サーバの mtls-agent の `ca_root` に配る
-   （mtls-agent は `output.ca` にも新旧の両方を書き出すので、アプリも両方を信頼するようになる）。
-3. 新しいルート CA で中間 CA を作り、CA サーバを切り替える。
-4. 全サーバの証明書が新しいルート CA のものに更新されたら（既定なら 1 日後）、各サーバの `ca_root` から古いルート CA を外す。
+> **各サーバでは、ルート CA を読み直させる操作が要ります。** mtls-agent は `systemctl reload`（SIGHUP）で設定（`ca_root` を含む）を読み直し、
+> すぐ更新して、アプリ用の `output.ca` に新しいルート CA を書き出します。Go のアプリ（`mtls` ライブラリ）は、`CAFile` を `ReloadInterval`（既定 30 秒）ごとに確かめて読み直すので、再起動は要りません。
+> `ca_root` のファイルを置き換えただけで（reload せずに）CA を切り替えると、新しいルート CA の証明書を受け取った相手を拒否し、**通信が止まります**（playground の練習で確認）。
+> この版より前の mtls-agent・`mtls` ライブラリは、ルート CA を起動したときにしか読みません。その場合は reload の代わりに mtls-agent とアプリを再起動し、`mtls-agent renew -force` で更新してください。
+
+1. オフラインの端末で新しいルート CA を作る（方式を変えるときは `-key-type`）。
+2. 全サーバで、**新旧のルート CA を 1 つのファイルに並べたもの**を `ca_root` に置き、次を行う。
+
+   ```sh
+   sudo systemctl reload mtls-agent   # 設定を読み直し、すぐ更新して、output.ca に新旧の両方を書き出す
+   ```
+
+   Go のアプリは 30 秒以内に新旧のルート CA を読み直す（nginx は path ユニットか更新後のコマンドで reload される）。
+   確かめるのは、アプリが読む `output.ca` に新旧の 2 枚があること（`grep -c 'BEGIN CERTIFICATE' /etc/mtls-agent/tls/ca.pem` が 2）。
+   `mtls-agent check` の「暗号の方式:」は `ca_root` を読んで表示するので、`output.ca` の確認にはならない。
+
+   管理者も、管理者の証明書を取る mtls-agent の `ca_root` を新旧にし、ブラウザ・OS に**新しいルート CA を追加で**読み込んでおく（古いものは消さない）。
+   **全サーバで終わり、アプリが読み直すまで（30 秒）待ってから、手順 3 に進む。**
+3. 新しいルート CA で中間 CA を作り、CA サーバを切り替える（設定の `root_cert` / `intermediate_cert` / `intermediate_key` を差し替えて再起動）。
+   **すぐに管理者の証明書を取り直し（`mtls-agent renew -force`）、ブラウザに読み込み直す。** 管理画面は、切り替えた時点から新しいルート CA の系統の証明書だけを受け入れる。
+   方式が破られた場合は、取り直す前に、管理者の mtls-agent の `key_type` も別の方式にする（[次の節](#暗号の方式が破られたとき)）。
+4. 全サーバで `sudo systemctl reload mtls-agent`（すぐ更新）。待つ場合は、既定で最長約 16 時間（有効期間の 2/3）で更新される。
+   「暗号の方式:」で、末端の証明書と中間 CA が新しい系統になったことを確かめる。
+5. 全サーバで `ca_root` を新しいルート CA だけにし、手順 2 と同じく `sudo systemctl reload mtls-agent` を行う（Go のアプリは 30 秒以内に読み直す）。
+   `output.ca` が 1 枚になったこと（上の `grep -c` が 1）を確かめる。管理者の `ca_root` とブラウザ・OS からも古いルート CA を外す。
+   読み直したルート CA は新しい接続から効き、確立済みの接続（keep-alive・HTTP/2）はそのまま続く。方式が破られた場合は、この後にアプリ（nginx なども）を再起動して、確立済みの接続を切る（[次の節](#暗号の方式が破られたとき)）。
+
+playground では、この手順を `./rotate-root.sh` で練習できます（2 台と管理者で約 2 分。うち約 90 秒は Go のアプリが読み直すまでの待ち。[playground の手順書](../playground/README.md#ルート-ca-の入れ替えを練習する)）。
 
 **連携版を使っている場合**は、連携先にも新しいルート CA を信頼してもらう必要があります。
 
@@ -101,6 +156,62 @@ EAB 鍵に許可された名前の範囲内なら、mtls-agent の設定の `nam
   `-domains` は、連携先に申告している範囲を超えないようにする（予告で範囲は広げられない）。予告の有効期限は既定 90 日。
 - 手順 4 の後、各連携先に古いルート CA を外してもらう（`retire-root`）。
 - **ルート CA の鍵が漏れた疑いがある場合は、予告を使わない**（漏れた鍵で署名した予告は信用できない）。各連携先に停止を依頼し、新しいルート CA で初回と同じ連携（照合と 2 人の承認）をやり直す。
+
+## 暗号の方式が破られたとき
+
+署名の方式（例: ECDSA）が破られたと分かったら、その方式の証明書は誰でも偽造できるとみなします。
+偽造は破られた後にしかできない（通信を保存しておき後で解読する攻撃と違い、前もって用意されることはない）ので、**入れ替えの速さ**で被害の期間が決まります。
+
+[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。鍵の漏えいとの違いは次のとおりです。
+
+| | 鍵の漏えい | 方式が破られた |
+| --- | --- | --- |
+| 新しいルート CA・中間 CA | 同じ方式でよい | **別の方式**で作る（`mtlsctl` の `-key-type`。例: ECDSA が破られたら RSA）。同じ数学に基づく方式（ECDSA と Ed25519 はどちらも楕円曲線）は避ける。原因が量子計算機なら ML-DSA にする（[次の節](#耐量子の署名ml-dsaへ移る)） |
+| 各サーバと管理者の鍵（`key_type`） | 変えなくてよい | 別の方式にする（各サーバは手順 4 の前、管理者は手順 3 の直後に取り直すとき）。証明書は公開されているので、公開鍵から秘密鍵を求められるほど方式が破られると、古い方式の鍵のままの証明書と秘密鍵の組を揃えられ、なりすませるため。管理者（特に `admin.operators`）を忘れない |
+| 手順 4 の更新 | 待ってもよい | **待たずに**、全サーバですぐ更新する（`systemctl reload mtls-agent`） |
+| 連携版の予告 | 使えない | 使えない（古いルートの署名も偽造できる）。各連携先に停止を依頼し、新しいルート CA で初回の連携（照合と 2 人の承認）をやり直す |
+| 失効 | 被害の確認に使える | 頼れない（偽造された証明書は CA の記録に無い。`mtls` ライブラリと mtls-agent は CRL を確かめない） |
+
+- 手順 5（古いルート CA を外す）までは、古いルートの系統で偽造された証明書も受け入れてしまいます。手順 2〜5 を続けて行ってください。
+- 手順 5 の後に、各サーバのアプリ（Go のアプリ、nginx など）を再起動してください。ルート CA の読み直しは新しい接続にしか効かず、それまでに偽造された証明書で確立された接続（keep-alive・HTTP/2）は切れずに続くためです（nginx の reload も、古い接続が閉じるまで古いワーカーを残します）。
+- 管理画面は、手順 3 の直後から新しい系統の管理者の証明書でないと入れません。偽造の有無や監査ログ（`category=audit`）を確かめるために、手順 3 の直後に管理者の証明書を取り直してください。
+- かかる時間は、サーバの台数と、`ca_root` の配布と `systemctl reload mtls-agent` を自動にしているかで決まります（playground の 2 台と管理者では約 2 分。うち約 90 秒は Go のアプリが読み直すまでの待ち）。
+  台数が多い場合は、構成管理の仕組み（Ansible など）で `ca_root` を配り、`systemctl reload mtls-agent` を一斉に行えるようにしておいてください。
+- 方式の入れ替えは年単位のまれな作業なので、playground の `./rotate-root.sh` で手順を練習しておくことをおすすめします。
+
+
+## 耐量子の署名（ML-DSA）へ移る
+
+量子計算機や新しい攻撃で従来の署名（RSA・ECDSA・Ed25519）が破られると、証明書を偽造されます。
+耐量子の署名 **ML-DSA**（FIPS 204）の鍵の種類 `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87` を、ルート CA・中間 CA（`mtlsctl` の `-key-type`）と各サーバ（`key_type`）で使えます。
+数字が大きいほど強く、証明書も大きくなります。米国の CNSA 2.0 は `ml-dsa-87` を求めています。
+
+### 移る前に確かめること
+
+| 相手・機能 | ML-DSA の証明書 |
+| --- | --- |
+| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | 使える（Go 1.27 以降でビルドしたもの） |
+| nginx・curl など OpenSSL を使うもの | **OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない |
+| ACME クライアント（lego・certbot・acme.sh・cert-manager など、旧版の mtls-agent） | mtls-ca の ACME サーバの証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないクライアントは ACME サーバにつながらない。**証明書を更新できず、末端の証明書（既定 24 時間）が切れて通信が止まる**。手順 3 の前に、すべてを対応した版（Go 1.27 以降でビルドしたもの、または OpenSSL 3.5 以降を使うもの）にしておく |
+| 上の表に無い TLS の実装（Go 1.27 より前でビルドした Go のアプリ、Java・.NET・rustls・BoringSSL〔Envoy など〕など） | ML-DSA の証明書の検証と、TLS の署名方式（`mldsa44` / `mldsa65` / `mldsa87`）への対応を、移る前に確かめる |
+| TLS 1.2 | **ML-DSA は TLS 1.3 でしか使えない**。TLS 1.2 だけの相手とは、`remote error: tls: internal error` など原因の分かりにくいエラーでつながらない。`mtls.Config.MinVersion`（既定は TLS 1.3）や nginx の `ssl_protocols` で TLS 1.2 を許している場合は、相手が TLS 1.3 を使えることを確かめる |
+| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ。管理者の `key_type` を ML-DSA にするなら、`admin.p12` を作る `openssl pkcs12 -export` にも **OpenSSL 3.5 以降**が要る（playground の bookworm では作れない。`hooks.post_renew` で作っている場合は、更新のたびに失敗する） |
+| 連携版 | 使える（トラストバンドルは中間 CA の鍵、ルート CA の入れ替えの予告は古いルート CA の鍵で、ML-DSA の署名〔RFC 9964〕をする）。ただし、**受け取る側を先にこの版以降にする**: 全サーバの mtls-agent（トラストバンドルを確かめる）と、各連携先の mtls-ca・`mtlsctl`（予告を取り込む）。古い版は ML-DSA の署名を読めず、トラストバンドルの更新に失敗し続け、トラストバンドルの有効期限（既定 2 日）が切れると連携先を信頼しなくなる。連携先が `algorithms.partner_root_keys` を狭めていれば、ML-DSA の鍵の種類を足してもらう |
+| ACME のアカウント鍵 | mtls-agent は ECDSA のまま（ACME のクライアント `golang.org/x/crypto/acme` が ML-DSA に対応していない）。CA は ML-DSA（`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`）のアカウント鍵も受け付ける（ML-DSA に対応したほかの ACME クライアント向け）。アカウント鍵で偽造できるのは発行の要求で、EAB 鍵で許可された名前の範囲に限られる。公開鍵は CA にしか渡らない |
+
+- 大きさ: 証明書 1 枚が約 7 KB（ECDSA は 1 KB 未満）になり、握手でやり取りするデータが 10 KB 以上増えます。
+- 偽造を防ぐのは **CA（ルート・中間）の署名**です。末端だけを ML-DSA にしても、CA が従来の方式のままでは、破られたときに偽造を防げません。末端の鍵を ML-DSA にすると、公開鍵から秘密鍵を求めてなりすますことを防げます。両方を ML-DSA にしてください。
+
+### 手順
+
+[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。違いは次のとおりです。
+
+1. 手順 1 で、ルート CA を `-key-type ml-dsa-87`、中間 CA を `-key-type ml-dsa-65`（CNSA 2.0 に合わせるなら `ml-dsa-87`）で作る。
+2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.4)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。
+3. 手順 3 で中間 CA を切り替えると、管理画面はブラウザから開けなくなる（ブラウザが ML-DSA に対応するまで）。管理画面をブラウザで使い続ける場合は、使うブラウザの対応を確かめてから手順 3 に進む。
+4. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
+
+移った後の方式は、`mtls-agent check` の「暗号の方式:」と管理画面の概要で確かめられます（[使っている暗号の方式を確かめる](#使っている暗号の方式を確かめる)）。
 
 ## 別の組織と連携する（連携版）
 
@@ -246,6 +357,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 
 - **各サーバ**: `mtls-agent check` が、末端の証明書・発行した中間 CA・信頼するルート CA の鍵の種類・署名方式・有効期限を表示します。
   設定の `key_type` と今の証明書の鍵が違うときは、その旨を表示します（次の更新で入れ替わる）。
+  ACME のアカウント鍵の種類と署名方式（`アカウント鍵: ecdsa-p256（ACME の署名 ES256）`）も表示します。設定の `account_key_type` と違うときは、その旨を表示します。
 
   ```text
   暗号の方式:
@@ -255,6 +367,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
   ```
 
 - **CA**: 管理画面の概要に、ルート CA・中間 CA の鍵の種類と署名方式、有効な証明書の鍵の種類ごとの枚数が出ます。
+  アカウントごと・証明書ごとの方式は `mtls-ca inventory` で一覧できます（[受け付ける方式を狭める](#受け付ける方式を狭めるalgorithms)）。
 
 ### 接続ごとの鍵交換（耐量子のハイブリッドか）
 
@@ -262,7 +375,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方式（`X25519MLKEM768`）を使います。相手が対応していなければ、従来の方式（`X25519` など）になります。
 
 - **Go のアプリ**: 握手を終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
-  属性 `category=tls` で絞り込み、`hybrid_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
+  属性 `category=tls` で絞り込み、`post_quantum_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
   - 受ける側（サーバ）: `http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します。接続ごとに 1 回記録します。
   - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
 
@@ -275,17 +388,100 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   ```
 
   ```text
-  INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
+  INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false post_quantum_key_exchange=false cipher_suite=TLS_AES_128_GCM_SHA256 peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
   ```
 
   `LogConnection` は接続（握手）ごとに 1 行出します。毎回つなぎ直す相手（ヘルスチェックなど）が多いサーバでは、ログではなく自分の関数を渡し（`mtls.ConnectionInfo` を受け取る）、相手と方式の組ごとに数えてください。
-  `HybridKeyExchange` は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
+  `post_quantum_key_exchange`（`PostQuantumKeyExchange`）は、耐量子の方式（ハイブリッド方式と、`key_exchange: cnsa2` で使われ得る ML-KEM 単体の `MLKEM1024`）なら true です。`hybrid_key_exchange`（`HybridKeyExchange`）は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
+  `cipher_suite` は暗号スイートで、共通鍵暗号が AES-128 か AES-256 かが分かります（CNSA 2.0 は AES-256 を求めます。[セキュリティ設計](security.md#cnsa-20-との対応)）。
 
 - **nginx・curl などの OpenSSL を使うソフト**: ハイブリッド方式を使うかは OpenSSL の版で決まります。
   OpenSSL 3.5 以降は、既定で `X25519MLKEM768` を優先します。3.4 以前は対応していないので、従来の方式になります（Debian 12 の OpenSSL は 3.0 系。playground の nginx・curl もこれ）。
   - 版は `openssl version`（curl は `curl --version`）で確かめます。
   - nginx は、`ssl_ecdh_curve` を指定しなければ（既定の `auto`）OpenSSL の既定に従います。実際の方式は、`log_format` に `$ssl_curve`（nginx 1.21.5 以降）を足すと接続ごとに記録できます。
   - Go のアプリが受ける側なら、上の `LogConnection` のログで相手（curl・nginx）の方式が分かります。
+
+### 鍵交換を耐量子の方式に限る（`key_exchange`）
+
+既定（`default`）では、相手が耐量子の方式に対応していないと従来の方式に落ちます。全相手が対応したことを上の記録で確かめたら、
+従来の方式に落ちないように限れます。
+
+| 方針 | 使う方式 | 向いている場面 |
+| --- | --- | --- |
+| `default`（既定） | Go の既定（`X25519MLKEM768` などを優先し、相手が対応していなければ `X25519` などに落ちる） | 移行中 |
+| `hybrid` | 耐量子のハイブリッド方式だけ（`X25519MLKEM768`・`SecP256r1MLKEM768`・`SecP384r1MLKEM1024`） | 全相手がハイブリッドに対応した後。今のブラウザと、OpenSSL 3.5 以降の nginx・curl は設定なしでつながる（OpenSSL 3.5.5 で確認済み） |
+| `cnsa2` | ML-KEM-1024 を使う方式だけ（`SecP384r1MLKEM1024`・`MLKEM1024`）。米国の CNSA 2.0 に合わせる | CNSA 2.0 が求められる場合。`X25519MLKEM768` しか使えない相手（今の多くのブラウザ）とはつながらない。**OpenSSL 3.5 以降の nginx・curl も、既定の設定ではつながらない**（OpenSSL の既定のグループの一覧に入っていないため）。nginx は `ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`、curl は `--curves SecP384r1MLKEM1024` を指定する（OpenSSL 3.5.5 で確認済み） |
+
+`default` → `hybrid` → `cnsa2` の順に、段階を踏んで移ってください（一度に `cnsa2` にすると、つながらない相手が一度に出る）。
+
+- 設定する場所:
+  - **mtls-ca**: `key_exchange`（ACME サーバと管理画面の両方に効く）。変えたら mtls-ca を再起動する。`cnsa2` にすると、管理画面を開けるブラウザが限られる。
+  - **mtls-agent**: `key_exchange`（CA への接続に効く）。`sudo systemctl reload mtls-agent` で反映される。
+  - **Go のアプリ**: `mtls.Config` の `KeyExchange`（`"hybrid"` / `"cnsa2"`）。
+- **CA を `hybrid` / `cnsa2` にする前に**、CA に ACME でつなぐ**すべてのクライアント**が対応していることを確かめます。対応していないクライアントは CA につながらず、
+  証明書を更新できないので、末端の証明書（既定 24 時間）が切れて通信が止まります。
+
+  | ACME クライアント | `hybrid` | `cnsa2` |
+  | --- | --- | --- |
+  | Go 製（mtls-agent・lego・cert-manager など） | Go 1.24 以降でビルドしたもの | Go 1.26 以降でビルドしたもの |
+  | OpenSSL を使うもの（certbot・acme.sh〔curl〕など） | OpenSSL 3.5 以降 | OpenSSL 3.5 以降で、上の表のグループの指定も要る |
+
+  ビルドした Go の版は、mtls-agent なら `mtls-agent version`、ほかの Go 製のクライアントは `go version <バイナリのパス>` で確かめます。
+- `hybrid` / `cnsa2` は TLS 1.3 だけで使えます。mtls-ca・mtls-agent は TLS 1.3 だけにします。`mtls` ライブラリで `MinVersion` を TLS 1.2 にしているとエラーになります。
+- 限った後に対応していない相手からつなぐと、握手が失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば元の方針に戻します。
+- **GODEBUG**: `GODEBUG=tlsmlkem=0`（または `tlssecpmlkem=0`）で、Go の既定から耐量子の方式を外せます。`default` のままこれが付いていると、
+  mtls-ca・mtls-agent・`mtls` ライブラリは警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。mtls-ca・`mtls` ライブラリは起動時（設定を作るとき）、
+  mtls-agent は起動時と設定を読み直したとき（`systemctl reload`）に確かめます。
+  `hybrid` / `cnsa2` は方式を明示するので、GODEBUG の影響を受けません。
+
+### 受け付ける方式を狭める（`algorithms`）
+
+ある方式を止める（例: RSA の証明書や、P-256 のアカウント鍵を受け付けない）ときは、mtls-ca の `algorithms` で受け付ける方式を狭めます。
+既定は狭めません。設定では狭めることだけができます（受け付ける方式を広げるには、コードの変更が要ります）。
+
+| 設定 | 狭めるもの | 狭めたときに起きること |
+| --- | --- | --- |
+| `algorithms.cert_keys` | 発行する証明書の鍵の種類（`key_type` と同じ表記） | それ以外の `key_type` の mtls-agent は、次の更新で拒否される（`badPublicKey`）。今の証明書は期限まで使える |
+| `algorithms.account_algorithms` | ACME のアカウント鍵の署名方式（`ES256` / `ES384` / `RS256` / `EdDSA` / `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`） | それ以外のアカウント鍵の mtls-agent は、すべての要求が拒否される（`badSignatureAlgorithm`。既存のアカウントも） |
+| `algorithms.partner_root_keys` | 連携先のルート CA の鍵の種類（連携版） | 今のルートがそれ以外の連携先はトラストバンドルから外れ、各サーバが信頼しなくなる（承認済みの連携先も）。次のルートだけがそれ以外なら、次のルートだけを外す。連携情報・予告の取り込みと、次のルートの承認も拒否される |
+
+止める方式を間違えると、多くのサーバが更新できなくなり、末端の証明書（既定 24 時間）が切れて通信が止まります。次の順に進めてください。
+
+1. **影響を確かめる。** mtls-ca を止めて、狭めた後の値を試します（設定はまだ変えない）。
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -cert-keys ecdsa-p384,ml-dsa-87 -account-algorithms ES384 -partner-root-keys ecdsa-p384 -affected
+   sudo systemctl start mtls-ca
+   ```
+
+   有効なアカウントと証明書、連携版を使っていれば連携先のうち、拒否されるもの（`STATUS` が `拒否される`）が出ます。最後の行に件数が出ます。
+   `VALID_CERTS` が 0 のアカウントは、使われていない古いアカウントの可能性が高いです。
+2. **影響を受けるサーバの mtls-agent を先に移す。**
+   - 証明書の鍵: `key_type` を残す方式にして `sudo systemctl reload mtls-agent`（次の更新で入れ替わる。すぐ入れ替えるなら `mtls-agent renew -force`）。
+   - アカウント鍵: `account_key_type` を `ecdsa-p384` にして `sudo systemctl reload mtls-agent`。次に CA へつなぐときに、ACME の keyChange で**同じアカウントのまま鍵だけを替え**、`account_key` を置き換えます（ログに `method=keyChange`）。
+     EAB の HMAC 鍵は要らず、アカウントの ID も変わらず、古いアカウントも残りません。
+     keyChange は今の鍵で署名するので、**CA がまだ古い方式を受け付けているうちに入れ替えます**（このため、4. で狭めるより先に行います）。
+     CA が古い方式をもう受け付けていない等で keyChange ができなければ、新しい鍵で EAB を使って登録し直します（ログに `method=eab`）。
+     このときは **EAB の HMAC 鍵（`eab.hmac_file` か環境変数）がその間だけ要り**（無ければ今の鍵で続け、警告を出す。EAB 鍵を取り消していれば、新しく発行します）、
+     置き換えた後に古い鍵で古いアカウントを無効化します。無効化できなければ、古い鍵を `account_key` の隣の `.old` に残し、警告を出します（次に CA へつなぐときにまた試します）。
+   - mtls-agent 以外の ACME クライアント（lego・certbot など）は、それぞれの設定で鍵の種類を変え、keyChange（クライアントが対応していれば）か登録し直しで入れ替えます。
+     mtls-ca は新しい鍵の方式も `algorithms.account_algorithms` で判定するので、ML-DSA に対応したクライアントなら、ECDSA のアカウントの鍵を ML-DSA に替えられます。
+   - 連携先のルート CA: 連携先にルート CA の入れ替えを頼みます（[連携先のルート CA の入れ替えに追従する](#7-連携先のルート-ca-の入れ替えに追従する)）。予告を取り込んで次のルートを承認し、古いルートを外すまで済ませます。
+3. **全サーバの入れ替えが済んだことを確かめます。** 各サーバの `mtls-agent check` で、`アカウント鍵:` の行（と証明書の鍵の種類）を確かめます。
+   そのうえで、もう一度 1. を行い、**影響が 0 件**になったことを確かめます（無効化したアカウントは一覧に出ません）。
+   残っているアカウントが入れ替え済みのサーバの古いアカウント（無効化に失敗したもの）や、もう使わないアカウントなら、CA の管理者が無効化します。
+
+   ```sh
+   sudo systemctl stop mtls-ca
+   sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <ACCOUNT の値>
+   sudo systemctl start mtls-ca
+   ```
+
+   無効化した古いアカウントの鍵（`account_key` の隣の `.old`。EAB で登録し直したときだけできる）は、そのサーバで消します（CA が古い方式を受け付けていれば、mtls-agent が自分で消します）。
+4. **mtls-ca の `algorithms` を設定して再起動**します（起動時のログに `cert_keys`・`account_algorithms`・`partner_root_keys` が出ます）。問題があれば、設定を戻して再起動すれば元に戻ります。
+
+古いアカウントを無効化しないまま狭めると、設定を戻したときに古い鍵が再び使えるようになります。狭める前に 3. で整理してください。
 
 ## バックアップ
 

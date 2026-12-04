@@ -1,6 +1,6 @@
 // mtls-agent は各サーバに常駐し、mtls-ca から証明書を取得して期限の前に自動で更新する。
 //
-//	mtls-agent run   -config /etc/mtls-agent/config.yaml   常駐して更新を続ける（SIGHUP ですぐ更新）
+//	mtls-agent run   -config /etc/mtls-agent/config.yaml   常駐して更新を続ける（SIGHUP で設定を読み直して、すぐ更新）
 //	mtls-agent renew -config ... [-force]                  1 回だけ確認・更新して終了
 //	mtls-agent check -config ...                           現在の証明書の状態を表示
 //	mtls-agent version
@@ -24,12 +24,12 @@ import (
 // usage は使い方の表示。
 func usage() string {
 	return i18n.T(`使い方:
-  mtls-agent run   -config FILE           常駐して証明書を自動更新する（SIGHUP ですぐ更新）
+  mtls-agent run   -config FILE           常駐して証明書を自動更新する（SIGHUP で設定を読み直して、すぐ更新）
   mtls-agent renew -config FILE [-force]  1 回だけ確認し、必要なら更新して終了する
   mtls-agent check -config FILE           現在の証明書と連携版の状態を表示する（問題があれば終了コード 1）
   mtls-agent version
 `, `Usage:
-  mtls-agent run   -config FILE           run in the background and renew certificates automatically (SIGHUP renews now)
+  mtls-agent run   -config FILE           run in the background and renew certificates automatically (SIGHUP reloads the configuration and renews now)
   mtls-agent renew -config FILE [-force]  check once, renew if needed, and exit
   mtls-agent check -config FILE           show the current certificate and federation status (exit code 1 on problems)
   mtls-agent version
@@ -43,7 +43,7 @@ func main() {
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" || cmd == "-version" || cmd == "--version" {
-		fmt.Println("mtls-agent", version.Version)
+		fmt.Println("mtls-agent", version.String())
 		return
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -85,14 +85,18 @@ func load(path string) (*config.Agent, *agent.Agent, error) {
 }
 
 func run(path string) error {
+	// SIGHUP は設定を読み込む前から受け付ける（受け付ける前に届くと、Go のプログラムは終了してしまう。
+	// systemctl restart の直後の systemctl reload など）。届いた分は、起動後の最初の更新要求になる。
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
 	cfg, a, err := load(path)
 	if err != nil {
 		return err
 	}
+	// SIGHUP（systemctl reload）では、設定ファイルを読み直してから更新する（ca_root・key_type などを再起動なしで反映する）。
+	a.SetReloader(func() (*config.Agent, error) { return config.LoadAgent(path) })
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
 	renewNow := make(chan struct{}, 1)
 	go func() {
 		for range hup {
@@ -102,7 +106,9 @@ func run(path string) error {
 			}
 		}
 	}()
-	cfg.Log.NewLogger(os.Stderr).Info(i18n.T("mtls-agent を起動した", "mtls-agent started"), "version", version.Version, "names", cfg.Names, "ca", cfg.CAURL, "challenge", cfg.Challenge.Type)
+	logger := cfg.Log.NewLogger(os.Stderr)
+	logger.Info(i18n.T("mtls-agent を起動した", "mtls-agent started"), "version", version.Version, "names", cfg.Names, "ca", cfg.CAURL, "challenge", cfg.Challenge.Type)
+	agent.WarnKeyExchange(logger, cfg)
 	a.Run(ctx, renewNow)
 	return nil
 }
@@ -144,6 +150,15 @@ func check(path string) error {
 		}
 		if leafKey := st.Algorithms[0].KeyType; leafKey != a.Config().KeyType {
 			fmt.Printf(i18n.T("  設定の key_type は %s（次の更新で入れ替わる）\n", "  key_type in the configuration is %s (switches at the next renewal)\n"), a.Config().KeyType)
+		}
+	}
+	if t, alg, err := a.AccountKeyInfo(); err != nil {
+		fmt.Println(i18n.T("アカウント鍵: 読めない –", "Account key: unreadable –"), err)
+		bad = true
+	} else if t != "" {
+		fmt.Printf(i18n.T("アカウント鍵: %s（ACME の署名 %s）\n", "Account key: %s (ACME signature %s)\n"), t, alg)
+		if t != a.Config().AccountKeyType {
+			fmt.Printf(i18n.T("  設定の account_key_type は %s（次に CA へつなぐときに入れ替わる）\n", "  account_key_type in the configuration is %s (switches the next time the agent connects to the CA)\n"), a.Config().AccountKeyType)
 		}
 	}
 	if st.NeedsRenewal() {

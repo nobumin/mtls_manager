@@ -61,10 +61,10 @@ mkdir -p ~/mtls-test && cd ~/mtls-test
 git clone https://github.com/nobumin/mtls_manager src
 cd src
 git checkout develop                       # テストする版（ブランチ・タグ）を選ぶ
-go build -trimpath -o ../bin/ ./cmd/... ./examples/go/...
+go build -trimpath -o ../bin/ ./cmd/... ./examples/go/... ./examples/extsigner
 sudo install -m 0755 ../bin/mtlsctl ../bin/mtls-ca ../bin/mtls-agent /usr/local/bin/
 cd ~/mtls-test
-ls bin                                     # client mtls-agent mtls-ca mtlsctl server
+ls bin                                     # client extsigner mtls-agent mtls-ca mtlsctl server
 ```
 
 `bin/server` と `bin/client` は、`mtls` ライブラリを使った Go のアプリの例（`examples/go/`）です。
@@ -326,7 +326,7 @@ sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
 | AG-03 | `mtlsctl inspect $W/cert.pem` | `Subject: CN=web1.internal.example.com`、`Issuer: CN=Test mTLS CA`、`DNS 名: [web1.internal.example.com]`、`用途: serverAuth, clientAuth`、有効期間が 15 分ほど | |
 | AG-04 | `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml; echo $?` | `状態: 正常`、`更新予定` が発行のおよそ 10 分後、`暗号の方式:` に末端の証明書・中間 CA・ルート CA の 3 行（鍵の種類・署名方式・有効期限）、終了コード 0 | |
 | AG-05 | `sudo systemctl restart mtls-agent@web1` の後、`journalctl -u mtls-agent@web1 -n 3 --no-pager` | 「mtls-agent を起動した」だけで、証明書を取り直さない（有効な証明書があるため） | |
-| AG-06 | `sudo systemctl reload mtls-agent@web1`（すぐの更新）の後、`journalctl -u mtls-agent@web1 -n 3 --no-pager` と `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml` | 「証明書を取得する reason=手動での更新要求」→「証明書を更新した」。`check` のシリアルが AG-04 から変わる | |
+| AG-06 | `sudo systemctl reload mtls-agent@web1`（設定を読み直して、すぐ更新）の後、`journalctl -u mtls-agent@web1 -n 4 --no-pager` と `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml` | 「設定を読み直した」→「証明書を取得する reason=手動での更新要求」→「証明書を更新した」。`check` のシリアルが AG-04 から変わる | |
 | AG-07 | AG-06 の 10 分後まで待ち（`check` の `更新予定` の時刻）、`journalctl -u mtls-agent@web1 -n 3 --no-pager` | 「証明書を取得する reason=更新時期を過ぎた」→「証明書を更新した」→「更新後のコマンドを実行した」。手を触れずに更新される | |
 
 AG-07 の待ち時間の間に、4. の AP-01〜AP-08 を進めて構いません。
@@ -354,6 +354,57 @@ AG-09・AG-10 が終わったら、壊した設定を消します: `sudo rm /etc
 | ID | 手順 | 期待結果 | 結果 |
 | --- | --- | --- | --- |
 | AG-12 | `sudo systemctl stop mtls-ca` → `sudo systemctl reload mtls-agent@app1` → `journalctl -u mtls-agent@app1 -n 2 --no-pager` → `sudo systemctl start mtls-ca` → 1 分ほど待って `journalctl -u mtls-agent@app1 -n 3 --no-pager` | 止めている間は「証明書を取得できない（再試行する）… connection refused … retry_in=…」。CA を起動すると、再試行で「証明書を更新した」。この間も手元の証明書はそのまま使える | |
+
+### 受け付ける方式を狭める（AG-13〜AG-17）
+
+CA が受け付けるアカウント鍵の署名方式を ES384 に狭め、app2 のアカウント鍵を P-384 に移します。
+AG-14〜AG-17 は続けて行ってください（その間、web1・app1 は P-256 のアカウント鍵なので更新できません）。
+
+| ID | 手順 | 期待結果 | 結果 |
+| --- | --- | --- | --- |
+| AG-13 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -account-algorithms ES384` → `sudo systemctl start mtls-ca` | `受け付ける方式: cert_keys=（狭めない） account_algorithms=ES384`。web1・app1・app2 のアカウントが `KEY` `ecdsa-p256`・`ALG` `ES256`・`STATUS` `拒否される`、証明書はすべて `OK`。最後の行が `影響: アカウント 3 / 3 件 …、証明書 0 / …`（証明書の数は、それまでの更新の回数で変わる） | |
+| AG-14 | `/etc/mtls-ca/config.yaml` の末尾に `algorithms: {account_algorithms: ["ES384"]}` を足して `sudo systemctl restart mtls-ca` → `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` | 起動のログに `account_algorithms=[ES384]`。`renew` は `badSignatureAlgorithm` で失敗し、終了コード 1 | |
+| AG-15 | `/etc/mtls-agent-app2/config.yaml` に `account_key_type: "ecdsa-p384"` を足して `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | 「keyChange でアカウント鍵を入れ替えられないので、EAB で登録し直す」→「アカウント鍵を入れ替えた from=ecdsa-p256 to=ecdsa-p384 method=eab」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p384（ACME の署名 ES384）`。CA が ES256 をもう受け付けないので「古いアカウントを無効化できない」の警告が出て、`/var/lib/mtls-agent-app2/account.key.old` が残る | |
+| AG-16 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -affected` で app2 の古いアカウント（`ALG` `ES256`）の `ACCOUNT` を確かめる → `sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <その値>` → もう一度 `inventory -affected` → `sudo systemctl start mtls-ca` → `sudo rm /var/lib/mtls-agent-app2/account.key.old` | 「アカウント … を無効化した」。2 回目の `inventory` に app2 の古いアカウントが出ない（web1・app1 のアカウントは残る） | |
+| AG-17 | `/etc/mtls-ca/config.yaml` から `algorithms` の行を消して `sudo systemctl restart mtls-ca` → `sudo systemctl reload mtls-agent@web1` → `journalctl -u mtls-agent@web1 -n 3 --no-pager` | web1 は「証明書を更新した」（狭めるのをやめると元に戻る） | |
+
+### 中間 CA の鍵を外部の署名プロセスで使う（AG-18〜AG-19）
+
+見本の外部の署名プロセス（`bin/extsigner`。PEM の鍵ファイルで署名する）を使い、`intermediate_signer` で CA を動かせることを確かめます。
+本番では、HSM / KMS とつなぐコマンドに置き換えます（[運用ガイド](operations.md#中間-ca-の鍵を-hsm--kms-に置くintermediate_signer)）。
+
+```sh
+sudo install -m 0755 ~/mtls-test/bin/extsigner /usr/local/bin/mtls-extsigner-file
+sudo systemctl stop mtls-ca
+sudo install -d -m 0750 -o root -g mtls-ca /etc/mtls-ca/test
+sudo sed 's#^intermediate_key: .*#intermediate_signer: {command: ["/usr/local/bin/mtls-extsigner-file", "/etc/mtls-ca/intermediate.key"]}#' \
+  /etc/mtls-ca/config.yaml | sudo tee /etc/mtls-ca/test/signer.yaml >/dev/null
+sudo openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /etc/mtls-ca/test/other.key
+sudo chown mtls-ca:mtls-ca /etc/mtls-ca/test/other.key; sudo chmod 0600 /etc/mtls-ca/test/other.key
+sudo sed 's#/etc/mtls-ca/intermediate.key#/etc/mtls-ca/test/other.key#' /etc/mtls-ca/test/signer.yaml | sudo tee /etc/mtls-ca/test/other.yaml >/dev/null
+sudo chown root:mtls-ca /etc/mtls-ca/test/*.yaml; sudo chmod 0640 /etc/mtls-ca/test/*.yaml
+```
+
+| ID | 手順 | 期待結果 | 結果 |
+| --- | --- | --- | --- |
+| AG-18 | 1 つ目の端末で `sudo -u mtls-ca mtls-ca -config /etc/mtls-ca/test/signer.yaml` を実行したまま、2 つ目の端末で `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?`。確かめたら 1 つ目の端末で Ctrl+C | 1 つ目の端末の「mtls-ca を起動した」に `intermediate_signer=true`。`renew` は「証明書を更新した」、終了コード 0 | |
+| AG-19 | `sudo -u mtls-ca mtls-ca -config /etc/mtls-ca/test/other.yaml; echo $?`（中間 CA の証明書と違う鍵で署名するコマンド） | `intermediate_signer: 試しの署名に失敗した: 外部の署名プロセスが失敗した: exit status 1: the requested public key does not match this key` と出て、終了コード 1 | |
+
+確かめ終わったら、元の設定で起動し直します。
+
+```sh
+sudo rm -rf /etc/mtls-ca/test
+sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
+```
+
+### アカウント鍵を keyChange で入れ替える（AG-20）
+
+CA が今の鍵の方式を受け付けていれば、mtls-agent は ACME の keyChange で、同じアカウントのまま鍵だけを替えます（EAB の HMAC 鍵は使いません）。
+app2 のアカウント鍵（AG-15 で P-384 にしたもの）を P-256 に替えて確かめます。
+
+| ID | 手順 | 期待結果 | 結果 |
+| --- | --- | --- | --- |
+| AG-20 | `/etc/mtls-agent-app2/config.yaml` の `account_key_type` を `"ecdsa-p256"` にして `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` → `sudo ls /var/lib/mtls-agent-app2/` | 「アカウント鍵を入れ替えた from=ecdsa-p384 to=ecdsa-p256 method=keyChange」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p256（ACME の署名 ES256）`。`account.key.new`・`account.key.old` が無い（古いアカウントは残らないので、無効化は要らない） | |
 
 ## 4. アプリへの組み込み
 
@@ -443,7 +494,7 @@ Go のサーバの例を動かした端末は Ctrl+C で止めます。
 | 区分 | 項目 | 合格 | 不合格 | 備考 |
 | --- | --- | --- | --- | --- |
 | 2. CA サーバ | CA-01〜CA-12 | | | |
-| 3. mtls-agent | AG-01〜AG-12 | | | |
+| 3. mtls-agent | AG-01〜AG-20 | | | |
 | 4. アプリへの組み込み | AP-01〜AP-12 | | | |
 | 5. 失効と EAB 鍵の取り消し | RV-01〜RV-07 | | | |
 

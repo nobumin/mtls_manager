@@ -14,6 +14,7 @@ import (
 
 	"github.com/nobumin/mtls_manager/internal/eab"
 	"github.com/nobumin/mtls_manager/internal/i18n"
+	"github.com/nobumin/mtls_manager/internal/inventory"
 	"github.com/nobumin/mtls_manager/internal/logbuf"
 	"github.com/nobumin/mtls_manager/internal/pki"
 	"github.com/nobumin/mtls_manager/internal/store"
@@ -156,7 +157,7 @@ func (s *Server) dashboardData(*http.Request) (any, error) {
 			v.ExpiringSoon++
 		}
 		if c.NotAfter.After(now) {
-			counts[leafKeyType(c.ChainPEM)]++
+			counts[inventory.LeafKeyType(c.ChainPEM)]++
 		}
 	}
 	for k, n := range counts {
@@ -167,15 +168,6 @@ func (s *Server) dashboardData(*http.Request) (any, error) {
 		v.Warnings = append(v.Warnings, fmt.Sprintf(i18n.T("更新が遅れている証明書が %d 件ある（有効期間の残りが 1/3 を切ったまま、次の証明書が発行されていない）。該当するサーバの mtls-agent を確認すること", "%d certificate(s) are overdue for renewal (less than 1/3 of the lifetime left with no newer certificate issued); check mtls-agent on those servers"), v.ExpiringSoon))
 	}
 	return v, nil
-}
-
-// leafKeyType は、証明書のチェーン（PEM）の先頭の鍵の種類を返す。読めなければ "unknown"。
-func leafKeyType(chainPEM []byte) string {
-	certs, err := pki.ParseCertsPEM(chainPEM)
-	if err != nil || len(certs) == 0 {
-		return "unknown"
-	}
-	return pki.KeyTypeOf(certs[0].PublicKey)
 }
 
 type certRow struct {

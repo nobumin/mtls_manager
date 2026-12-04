@@ -52,6 +52,10 @@ func NewAnnouncement(oldRoot, newRoot *x509.Certificate, domains []string, switc
 	if err := CheckRoot(newRoot); err != nil {
 		return nil, fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
 	}
+	// 新しいルート CA の鍵では、その次の入れ替えの予告に署名する。署名できない鍵なら、予告を作る時点で止める。
+	if _, err := algForPublic(newRoot.PublicKey); err != nil {
+		return nil, fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
+	}
 	if oldRoot.Equal(newRoot) {
 		return nil, errors.New(i18n.T("新しいルート CA が古いものと同じ", "the new root CA is the same as the old one"))
 	}
@@ -83,7 +87,7 @@ func SignAnnouncement(a *Announcement, oldRoot *x509.Certificate, oldRootKey cry
 	if err != nil {
 		return "", err
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: oldRootKey}, nil)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: opaque(oldRootKey)}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +100,7 @@ func SignAnnouncement(a *Announcement, oldRoot *x509.Certificate, oldRootKey cry
 
 // VerifyAnnouncement は予告の署名を、いま信頼している古いルート CA で確かめ、内容を検証する。
 func VerifyAnnouncement(compact string, oldRoot *x509.Certificate, now time.Time) (*Announcement, *x509.Certificate, error) {
-	jws, err := jose.ParseSigned(compact, signingAlgs)
+	jws, err := jose.ParseSignedCompact(compact, signingAlgs)
 	if err != nil {
 		return nil, nil, fmt.Errorf(i18n.T("予告を解釈できない: %w", "cannot parse the announcement: %w"), err)
 	}
@@ -140,7 +144,8 @@ func VerifyAnnouncement(compact string, oldRoot *x509.Certificate, now time.Time
 // 有効な連携先だけが対象で、署名はいま信頼している（承認済みの）ルート CA で確かめる。
 // ownRoots は自分のルート CA（CAFile。入れ替え中は新旧の 2 つ）で、新しいルートがこれと同じ予告は拒否する。
 // 次のルートがすでにある（承認待ち・承認済み）ときも拒否する（黙って置き換えない。先に取り消す）。
-func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certificate, by Actor, now time.Time) error {
+// rootKeys は受け付ける連携先のルート CA の鍵の種類（CA の algorithms.partner_root_keys。空なら狭めない）。
+func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certificate, rootKeys []string, by Actor, now time.Time) error {
 	if len(ownRoots) == 0 {
 		return errors.New(i18n.T("自分のルート CA が無い", "own root CA is missing"))
 	}
@@ -158,9 +163,15 @@ func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certifica
 	if err != nil {
 		return err
 	}
+	if err := checkCurrentRootKey(oldRoot, rootKeys); err != nil {
+		return err
+	}
 	a, newRoot, err := VerifyAnnouncement(compact, oldRoot, now)
 	if err != nil {
 		return err
+	}
+	if err := CheckRootKey(newRoot, rootKeys); err != nil {
+		return fmt.Errorf(i18n.T("新しいルート CA: %w", "new root CA: %w"), err)
 	}
 	for _, own := range ownRoots {
 		if own.Equal(newRoot) {
@@ -183,8 +194,9 @@ func (f *File) ImportAnnouncement(id, compact string, ownRoots []*x509.Certifica
 }
 
 // ApproveNext は次のルートを承認する（1 人でよい。古いルートが新しいルートを保証しているため）。
-// 承認すると、新旧の両方のルートを同じ範囲で信頼する。
-func (f *File) ApproveNext(id string, by Actor, now time.Time) error {
+// 承認すると、新旧の両方のルートを同じ範囲で信頼する。rootKeys は受け付ける連携先のルート CA の鍵の種類
+// （空なら狭めない）で、古いルート（保証の根拠）と次のルートの両方がこれに含まれること。
+func (f *File) ApproveNext(id string, rootKeys []string, by Actor, now time.Time) error {
 	p := f.Find(id)
 	if p == nil {
 		return fmt.Errorf(i18n.T("連携先 %q が無い", "no partner %q"), id)
@@ -195,20 +207,27 @@ func (f *File) ApproveNext(id string, by Actor, now time.Time) error {
 	if !now.Before(p.NextExpires) {
 		return errors.New(i18n.T("予告の有効期限が切れている（予告を取り込み直す）", "the announcement has expired (import it again)"))
 	}
+	if err := p.checkRotationKeys(rootKeys); err != nil {
+		return err
+	}
 	p.NextState = NextActive
 	p.record("approve-next", by, i18n.T("次のルート ", "next root ")+p.NextRootSHA256, now)
 	return nil
 }
 
 // RetireRoot は古いルートを外し、次のルートを今のルートにする（相手が新しいルートで発行し始めた後）。
-// 信頼を狭める操作なので 1 人でよい。
-func (f *File) RetireRoot(id string, by Actor, now time.Time) error {
+// 信頼を狭める操作なので 1 人でよい。rootKeys（空なら狭めない）の範囲外の次のルートは、今のルートにしない
+// （トラストバンドルに入らず、連携先ごと信頼しなくなるため）。
+func (f *File) RetireRoot(id string, rootKeys []string, by Actor, now time.Time) error {
 	p := f.Find(id)
 	if p == nil {
 		return fmt.Errorf(i18n.T("連携先 %q が無い", "no partner %q"), id)
 	}
 	if p.NextState != NextActive {
 		return fmt.Errorf(i18n.T("連携先 %q に承認済みの次のルートが無い", "partner %q has no approved next root"), id)
+	}
+	if err := checkNextRootKey(p.NextRootCert, rootKeys); err != nil {
+		return err
 	}
 	old := p.RootSHA256
 	p.RootCert, p.RootSHA256 = p.NextRootCert, p.NextRootSHA256
@@ -235,4 +254,37 @@ func (f *File) CancelNext(id string, by Actor, now time.Time) error {
 func (p *Partner) clearNext() {
 	p.NextRootCert, p.NextRootSHA256, p.NextState = "", "", ""
 	p.NextSwitchAt, p.NextExpires = time.Time{}, time.Time{}
+}
+
+// checkCurrentRootKey は、今のルート（予告の署名者・次のルートの保証の根拠）の鍵の種類が rootKeys に含まれるかを確かめる。
+// 含まれなければ、その方式の署名を根拠に新しいルートを信頼しない（初回と同じ連携をやり直す）。
+func checkCurrentRootKey(root *x509.Certificate, rootKeys []string) error {
+	if err := CheckRootKey(root, rootKeys); err != nil {
+		return fmt.Errorf(i18n.T("今のルート CA（予告の署名者）: %w。受け付けない方式の署名は根拠にしないので、新しいルートは初回と同じ連携（取り込み・照合・2 人の承認）で取り込む", "current root CA (the announcement signer): %w; signatures of an algorithm that is not accepted are not relied on, so import the new root through the first federation again (import, comparison, two-person approval)"), err)
+	}
+	return nil
+}
+
+// checkNextRootKey は、次のルートの鍵の種類が rootKeys に含まれるかを確かめる。
+func checkNextRootKey(nextPEM string, rootKeys []string) error {
+	next, err := parseRoot(nextPEM)
+	if err != nil {
+		return err
+	}
+	if err := CheckRootKey(next, rootKeys); err != nil {
+		return fmt.Errorf(i18n.T("次のルート: %w（次のルートを取り消す（cancel-next））", "next root: %w (cancel the next root with cancel-next)"), err)
+	}
+	return nil
+}
+
+// checkRotationKeys は、次のルートを承認してよいか（今のルートと次のルートの両方が rootKeys に含まれるか）を確かめる。
+func (p *Partner) checkRotationKeys(rootKeys []string) error {
+	root, err := p.Root()
+	if err != nil {
+		return err
+	}
+	if err := checkCurrentRootKey(root, rootKeys); err != nil {
+		return err
+	}
+	return checkNextRootKey(p.NextRootCert, rootKeys)
 }

@@ -214,7 +214,7 @@ func TestBundleSignAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder, err := federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil)
+	builder, err := federation.NewBuilder(store, a.Cert, a.Key, []*x509.Certificate{a.Root}, 0, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

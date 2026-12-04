@@ -194,7 +194,7 @@ sudo mtls-agent check -config /etc/mtls-agent/config.yaml
 After the first registration `eab.hmac` is no longer needed; you may delete it and remove `eab.hmac_file` from the configuration.
 
 From then on, mtls-agent renews automatically after two thirds of the lifetime (about 16 hours for a 24-hour certificate).
-To renew immediately, run `sudo systemctl reload mtls-agent` (SIGHUP).
+To renew immediately, run `sudo systemctl reload mtls-agent` (SIGHUP). It also reloads the configuration file (`ca_root`, `key_type` etc.), so changing the configuration needs no restart either.
 
 ## 6. Integrate with applications
 
@@ -234,8 +234,10 @@ cfg, err := mtls.NewClientTLSConfig(mtls.Config{
 client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
-Renewed certificates are picked up without a restart. Working examples live in `examples/go/`.
-To log the TLS version, key exchange (post-quantum hybrid or not) and peer key type of every connection, pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server` ([operations guide](operations.md#checking-the-algorithms-in-use)).
+Renewed certificates and root CAs (`CAFile`) are picked up without a restart (checked every `ReloadInterval`, 30 seconds by default). Working examples live in `examples/go/`.
+Do not replace `VerifyConnection` on the returned `tls.Config` (it verifies the peer certificate and checks the host name). Specify the peers to allow with `AllowedPeers`; to add your own check, call the original function first.
+Verification is done by the library rather than by the standard verification of the `tls` package, so `VerifiedChains` of a connection is empty (code that checks `r.TLS.VerifiedChains` to decide whether a peer is verified will not work). Get the verified peer names with `mtls.PeerNames(r.TLS)` and the certificate chain from `r.TLS.PeerCertificates`.
+To log the TLS version, key exchange (post-quantum or not), cipher suite and peer key type of every connection, pass `mtls.ObserveConnState(mtls.LogConnection(nil))` as `ConnState` of `http.Server` ([operations guide](operations.md#checking-the-algorithms-in-use)).
 
 ### nginx
 
@@ -253,6 +255,9 @@ server {
     ssl_verify_client       on;
     ssl_verify_depth        2;
     ssl_protocols           TLSv1.2 TLSv1.3;
+    # If peers use key_exchange cnsa2, allow TLS 1.3 only and set the ML-KEM-1024 groups (OpenSSL 3.5 or later)
+    # ssl_protocols         TLSv1.3;
+    # ssl_ecdh_curve        SecP384r1MLKEM1024:MLKEM1024;
 
     location / {
         if ($mtls_allowed = 0) { return 403; }

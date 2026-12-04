@@ -44,9 +44,15 @@
 | `data_dir` | （必須） | アカウント・注文・発行履歴のデータベース（bbolt）の置き場所。0700 で作る |
 | `root_cert` | （必須） | ルート CA の証明書 |
 | `intermediate_cert` | （必須） | 中間 CA の証明書 |
-| `intermediate_key` | （必須） | 中間 CA の秘密鍵。**0600 でなければ起動しない** |
+| `intermediate_key` | （これか `intermediate_signer` のどちらかが必須） | 中間 CA の秘密鍵。**0600 でなければ起動しない** |
+| `intermediate_signer.command` | （なし） | 中間 CA の鍵を HSM / KMS に置くときの、外部の署名プロセス（コマンドと引数。例 `["/usr/local/bin/hsm-sign", "--slot", "1"]`）。`intermediate_key` とは同時に指定できない。先頭は絶対パスで、**他人が差し替えられる配置だと起動しない**（シンボリックリンクでないこと。ファイルとそれを置いたディレクトリから `/` までの各段が、root か mtls-ca の利用者の所有で、group / other が書けないこと〔sticky ビットのあるディレクトリは例外〕）。署名のたびに起動する。起動の時点で試しに 1 回署名させ、中間 CA の証明書の公開鍵で検証できなければ起動しない（[運用ガイド](operations.md#中間-ca-の鍵を-hsm--kms-に置くintermediate_signer)） |
+| `intermediate_signer.timeout` | `"10s"` | 1 回の署名の待ち時間（上限 `5m`） |
 | `eab_file` | （必須） | EAB 鍵ファイル（`mtlsctl eab` で管理）。**0600 でなければ起動しない**。変更は再起動なしで反映される |
 | `allowed_client_cidrs` | `[]`（制限なし） | CA に接続できる送信元（CIDR または IP アドレス）。TCP の接続元で判定し、`X-Forwarded-For` は見ない |
+| `key_exchange` | `"default"` | TLS の鍵交換の方針（ACME サーバと管理画面）。`default`（Go の既定）/ `hybrid`（耐量子のハイブリッド方式だけ）/ `cnsa2`（ML-KEM-1024 を使う方式だけ）。`hybrid` / `cnsa2` は TLS 1.3 だけ（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)） |
+| `algorithms.cert_keys` | `[]`（狭めない） | 発行する証明書の鍵の種類（mtls-agent の `key_type` と同じ表記）。指定すると、それ以外の鍵の CSR を拒否する。RSA は 2048 / 3072 / 4096 bit ちょうどのものだけが当てはまる。設定では狭めることだけができる（一覧に無い値・重複はエラー）。止める前に `mtls-ca inventory` で影響を確かめる（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)） |
+| `algorithms.account_algorithms` | `[]`（狭めない。`ES256` / `ES384` / `RS256` / `EdDSA` / `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`） | ACME のアカウント鍵の署名方式。指定すると、それ以外で署名した要求を、**既存のアカウントのものも**拒否する（そのアカウントの mtls-agent は更新できなくなる。先に mtls-agent の `account_key_type` を変える） |
+| `algorithms.partner_root_keys` | `[]`（狭めない） | 連携先のルート CA の鍵の種類（`cert_keys` と同じ表記。連携版を使うときだけ）。指定すると、それ以外の連携先は、連携情報・ルート CA の入れ替えの予告の取り込みを拒否し、**承認済みでも**トラストバンドルに入れない（各サーバが信頼しなくなる）。予告の署名は連携先の古いルートの鍵で行うので、古いルートが範囲外の予告は取り込まず、次のルートの承認もしない（その方式もこれで狭まる。初回と同じ連携をやり直す）。次のルートだけが範囲外なら、次のルートの承認・切り替えを拒否し、承認済みのものはトラストバンドルから次のルートだけを外す（今のルートで続ける）。先に連携先にルート CA の入れ替えを頼む |
 | `policy.allowed_domains` | （必須） | 発行してよいドメイン（そのドメイン自身とサブドメイン）。中間 CA の名前制約の範囲内であること |
 | `policy.max_names_per_order` | `10` | 1 枚の証明書に載せられる名前の上限（1〜100） |
 | `cert.validity` | `"24h"` | 発行する証明書の有効期間（10m〜90d）。中間 CA の期限で切り詰められる。切り詰めた結果がこの値の半分を下回る場合は発行を拒否する（中間 CA を更新する合図） |
@@ -95,6 +101,10 @@
 ```sh
 mtls-ca certs  -config /etc/mtls-ca/config.yaml [-all]               # 発行済みの証明書の一覧（状態: 有効・失効・期限切れ・未完了）
 mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
+mtls-ca inventory -config /etc/mtls-ca/config.yaml [-cert-keys ecdsa-p384] [-account-algorithms ES384] [-partner-root-keys ecdsa-p384] [-affected]
+                                                                     # 有効なアカウント・証明書の暗号の方式と、狭めたときに影響を受けるもの
+mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <アカウントの ID>
+                                                                     # アカウントを無効化する（以後の要求を拒否。発行済みの証明書は失効させない）
 ```
 
 ## mtls-agent
@@ -104,10 +114,12 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
 | `ca_url` | （必須） | ACME ディレクトリの URL（`https://.../acme/directory`） |
 | `ca_root` | （必須） | ルート CA の証明書。CA への接続と、発行された証明書の検証に使う。ルート CA の入れ替え中は新旧を 1 つのファイルに並べてよい |
 | `account_key` | （必須） | ACME アカウントの鍵。無ければ初回に作る（0600）。内部状態をアカウント鍵のファイル名に `.state.json` を付けたファイル（例: `account.key.state.json`。取得した時刻と中間 CA。0600）に置く |
-| `eab.kid` | | `mtlsctl eab create` が表示する kid。初回の登録にだけ使う |
-| `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要 |
+| `eab.kid` | | `mtlsctl eab create` が表示する kid。初回の登録にだけ使う（`account_key_type` を変えたときに keyChange ができず、登録し直すときにも使う） |
+| `eab.hmac_file` | | HMAC 鍵のファイル（**0600 必須**）。環境変数 `MTLS_AGENT_EAB_HMAC` でも渡せる。初回の登録後は不要（`account_key_type` を変えたときに keyChange ができなければ、登録し直す間だけ要る） |
 | `names` | （必須） | 証明書に載せる名前（FQDN）。EAB 鍵で許可された名前であること |
-| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` |
+| `key_type` | `"ecdsa-p256"` | `ecdsa-p256` / `ecdsa-p384` / `rsa-2048` / `rsa-3072` / `rsa-4096` / `ed25519` / `ml-dsa-44` / `ml-dsa-65` / `ml-dsa-87`（耐量子の署名。相手に OpenSSL 3.5 以降が要る。[運用ガイド](operations.md#耐量子の署名ml-dsaへ移る)） |
+| `key_exchange` | `"default"` | CA への接続の TLS の鍵交換の方針。`default` / `hybrid` / `cnsa2`（mtls-ca の `key_exchange` と同じ）。`systemctl reload` で反映される |
+| `account_key_type` | `"ecdsa-p256"` | ACME のアカウント鍵の種類。`ecdsa-p256`（署名 ES256）/ `ecdsa-p384`（ES384）。ML-DSA は使えない（ACME のクライアント `golang.org/x/crypto/acme` が未対応）。今の鍵と違えば、次に CA へつなぐときに新しい鍵を作り、ACME の keyChange で同じアカウントのまま鍵を替えて、`account_key` を置き換える（EAB は要らない）。keyChange ができなければ（CA が今の鍵の方式をもう受け付けていない等）、新しい鍵を EAB で登録し直す（どちらもできなければ今の鍵で続け、警告を出す）。入れ替えの途中の鍵は `account_key` の隣の `.new`（入れ替え前の新しい鍵）に置く。EAB で登録し直したときは、古い鍵を `.old` に置き、古い鍵で古いアカウントを無効化できたら消す（無効化できなければ `.old` を残して警告を出す）。`systemctl reload` で反映される |
 | `challenge.type` | `"http-01"` | `http-01` / `tls-alpn-01` |
 | `challenge.listen` | http-01: `":80"`、tls-alpn-01: `":443"` | 所有確認の間だけ開くアドレス |
 | `challenge.webroot` | | 指定すると http-01 で待ち受けず、既存の Web サーバの公開ディレクトリに応答ファイルを置く |
@@ -132,7 +144,7 @@ mtls-ca revoke -config /etc/mtls-ca/config.yaml -serial <16進> [-reason 1]
 ### サブコマンド
 
 ```sh
-mtls-agent run   -config FILE           # 常駐して自動更新する（SIGHUP ですぐ更新）
+mtls-agent run   -config FILE           # 常駐して自動更新する（SIGHUP で設定を読み直して、すぐ更新）
 mtls-agent renew -config FILE [-force]  # 1 回だけ確認し、必要なら更新して終了する
 mtls-agent check -config FILE           # 証明書と連携版の状態を表示する（問題があれば終了コード 1）
 ```

@@ -5,8 +5,9 @@
 //   - 識別子は dns のみ（ワイルドカード不可）。発行してよいドメインと、EAB 鍵ごとの名前で二重に制限する
 //   - チャレンジは http-01 / tls-alpn-01
 //   - 失効（アカウント鍵による revokeCert）と CRL の配布
+//   - アカウント鍵の交換（keyChange）。新しい鍵の方式も algorithms.account_algorithms で判定する
 //
-// 非対応: keyChange（アカウント鍵の交換）、証明書の鍵による失効、事前認可（newAuthz）。
+// 非対応: 証明書の鍵による失効、事前認可（newAuthz）。
 package acmeserver
 
 import (
@@ -23,6 +24,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/nobumin/mtls_manager/internal/config"
 	"github.com/nobumin/mtls_manager/internal/eab"
@@ -43,6 +46,7 @@ const (
 	pathChall      = "/acme/chall/"
 	pathCert       = "/acme/cert/"
 	pathRevoke     = "/acme/revoke-cert"
+	pathKeyChange  = "/acme/key-change"
 	pathCRL        = "/crl"
 	pathHealth     = "/healthz"
 
@@ -74,6 +78,8 @@ type Server struct {
 	fed       *federation.Builder
 	nonces    *nonceStore
 	allowed   []netip.Prefix
+	// accountAlgs は受け付けるアカウント鍵の署名方式（設定 algorithms.account_algorithms）。
+	accountAlgs []jose.SignatureAlgorithm
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -111,7 +117,8 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, issuer: o.Issuer, db: o.DB, eab: o.EAB, log: log, validator: v,
 		fed:    o.Federation,
 		nonces: newNonceStore(), allowed: o.Config.AllowedPrefixes(),
-		ctx: ctx, cancel: cancel, crlDirty: true,
+		accountAlgs: accountAlgs(o.Config.Algorithms.AccountAlgorithms),
+		ctx:         ctx, cancel: cancel, crlDirty: true,
 	}, nil
 }
 
@@ -157,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+pathChall+"{authz}/{type}", s.post(false, s.handleChallenge))
 	mux.HandleFunc("POST "+pathCert+"{serial}", s.post(false, s.handleCert))
 	mux.HandleFunc("POST "+pathRevoke, s.post(false, s.handleRevoke))
+	mux.HandleFunc("POST "+pathKeyChange, s.post(false, s.handleKeyChange))
 	mux.HandleFunc("GET "+pathCRL, s.handleCRL)
 	mux.HandleFunc("GET "+pathFederationBundle, s.handleFederationBundle)
 	mux.HandleFunc("GET "+pathHealth, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -256,6 +264,9 @@ func (s *Server) writeProblem(w http.ResponseWriter, r *http.Request, p *problem
 		lvl = slog.LevelError
 	}
 	s.log.Log(r.Context(), lvl, i18n.T("ACME エラー", "ACME error"), "path", r.URL.Path, "type", p.Type, "detail", p.Detail, "remote", r.RemoteAddr)
+	if p.location != "" {
+		w.Header().Set("Location", p.location)
+	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p)
@@ -267,6 +278,7 @@ func (s *Server) handleDirectory(w http.ResponseWriter, _ *http.Request) {
 		"newAccount": s.url(pathNewAccount),
 		"newOrder":   s.url(pathNewOrder),
 		"revokeCert": s.url(pathRevoke),
+		"keyChange":  s.url(pathKeyChange),
 		"meta": map[string]any{
 			"externalAccountRequired": true,
 		},

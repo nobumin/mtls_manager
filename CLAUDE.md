@@ -56,12 +56,13 @@
 - ACME のふるまいを変えたら、lego との相互接続試験（`go test -tags interop ./test/interop/`）も確かめる。
 - CI（`.github/workflows/ci.yml`）: 書式、staticcheck、Linux / macOS のテスト、lego との相互接続、クロスビルド、govulncheck、gitleaks。
   PR（develop / main 向けの作成・更新）のときだけ動く。新しい脆弱性は `.github/workflows/weekly.yml` で週 1 回確かめる。
+  同じワークフローで、待っている機能に依存ライブラリ・Go の標準ライブラリが対応したかを確かめる（`test/upstream/`、タグ `upstream`。「まだ対応していない」ことを確かめる試験で、対応した週に失敗する）。失敗したら、失敗の文言に書かれた作業を始め、その試験を消す。
 
 ### Go のバージョンを上げるとき
 
 対応する最低のバージョンは `go.mod` の `go` の行が正。CI のテストは、この版（`min`）と最新の版（`stable`）の両方で動く。
 
-1. リリースノート（`https://go.dev/doc/go1.NN`）で、このリポジトリに関係する変更を確かめる。特に `crypto/tls`・`crypto/x509`・`encoding/json`、`GODEBUG` の設定（廃止されるものと、既定値が変わるもの。既定値は `go.mod` の `go` の行で決まるので、上げると効く）、対応する OS の版（macOS の最低の版など）。`GODEBUG` は、新しい版のソースの `src/internal/godebugs/table.go` で `Changed` / `Removed` がその版のものを見れば、リリースノートが見られなくても確かめられる。
+1. リリースノート（`https://go.dev/doc/go1.NN`）で、このリポジトリに関係する変更を確かめる。特に `crypto/tls`・`crypto/x509`・`encoding/json`、`GODEBUG` の設定（廃止されるものと、既定値が変わるもの。既定値は `go.mod` の `go` の行で決まるので、上げると効く）、対応する OS の版（macOS の最低の版など）、耐量子暗号の対応（`crypto/mldsa`・`crypto/mlkem`、TLS の鍵交換・署名方式の既定値。`docs/*/security.md` の「クリプト・アジリティ」と `docs/*/operations.md` の「耐量子の署名（ML-DSA）へ移る」の互換性の表を合わせる）。`GODEBUG` は、新しい版のソースの `src/internal/godebugs/table.go` で `Changed` / `Removed` がその版のものを見れば、リリースノートが見られなくても確かめられる。
 2. `go mod edit -go=1.NN.N && go mod tidy` で `go.mod` を上げる（CI の `min` も追従する）。
 3. 次の文書の版の記載を合わせる（日本語・英語の両方）: `README.md` / `README.en.md`（インストール）、`docs/*/getting-started.md`（必要なもの・macOS）、`docs/*/test-procedure.md`（必要なもの）、`docs/playground/Dockerfile`（`golang:1.NN-bookworm`）。
 4. 新しい版で `go test -race ./...`、`MTLS_LANG=en go test ./...`、`go vet ./...`、staticcheck、lego との相互接続試験を通す（`GOTOOLCHAIN=go1.NN.N` を付ければ、手元の Go のままで試せる。`go run …staticcheck@…` のようなツールの実行にも付ける。付けないと、ツール側の `go.mod` の版で動く）。staticcheck が新しい版に対応していなければ、`ci.yml` の版も上げる。
@@ -77,7 +78,7 @@
 | `docs/*/configuration.md` | 設定項目（`examples/*.example.yaml` とも合わせる） |
 | `docs/*/operations.md` | 運用手順 |
 | `docs/*/operations-design.md` | 運用設計（ネットワーク、自動化の範囲、管理画面、監視、障害・事故への対応） |
-| `docs/playground/`（`README.md` / `README.en.md`） | 体験用の環境（Docker）。コマンド・出力・設定項目を変えたら、スクリプト（`setup.sh` / `check.sh` / `renew-admin.sh`）と手順書を合わせる |
+| `docs/playground/`（`README.md` / `README.en.md`） | 体験用の環境（Docker）。コマンド・出力・設定項目を変えたら、スクリプト（`setup.sh` / `check.sh` / `renew-admin.sh` / `rotate-root.sh`）と手順書を合わせる |
 | `docs/*/test-procedure.md` | 動作テスト手順書（1 台の Linux での環境の準備とテスト）。コマンド・出力・設定項目を変えたら合わせる |
 | `docs/*/security.md` | セキュリティ設計（守れること・守れないこと）・クリプト・アジリティ |
 | `docs/*/federation-design.md` | 連携版の設計（別々の mtls-manager の間の信頼）。実装に合わせて更新する |

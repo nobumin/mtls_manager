@@ -158,7 +158,7 @@ func run(args []string) error {
 		}
 		return inspect(args[1])
 	case "version", "-version", "--version":
-		fmt.Println("mtlsctl", version.Version)
+		fmt.Println("mtlsctl", version.String())
 		return nil
 	}
 	return errUsage
@@ -428,6 +428,7 @@ func inspect(path string) error {
 		}
 		fmt.Printf(i18n.T("[%d] Subject:   %s\n    Issuer:    %s\n    Serial:    %x\n    有効期間:  %s 〜 %s\n", "[%d] Subject:   %s\n    Issuer:    %s\n    Serial:    %x\n    Validity:  %s to %s\n"),
 			i, c.Subject, c.Issuer, c.SerialNumber, c.NotBefore.Local().Format(time.RFC3339), c.NotAfter.Local().Format(time.RFC3339))
+		fmt.Printf(i18n.T("    鍵:        %s\n    署名:      %s\n", "    Key:       %s\n    Signature: %s\n"), pki.KeyTypeOf(c.PublicKey), c.SignatureAlgorithm)
 		if c.IsCA {
 			fmt.Printf(i18n.T("    CA:        はい（MaxPathLen=%d）\n", "    CA:        yes (MaxPathLen=%d)\n"), c.MaxPathLen)
 			if len(c.PermittedDNSDomains) > 0 {

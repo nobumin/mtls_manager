@@ -3,6 +3,8 @@
 //	mtls-ca -config /etc/mtls-ca/config.yaml                 CA を起動する
 //	mtls-ca certs  -config ... [-all]                        発行済みの証明書を一覧する（CA を止めて実行）
 //	mtls-ca revoke -config ... -serial HEX [-reason N]       証明書を失効させる（CA を止めて実行）
+//	mtls-ca inventory -config ... [-affected]                 使っている暗号の方式と、狭めたときの影響を一覧する（CA を止めて実行）
+//	mtls-ca deactivate-account -config ... -id ID             アカウントを無効化する（入れ替えの後の古いアカウント等。CA を止めて実行）
 package main
 
 import (
@@ -32,8 +34,10 @@ import (
 )
 
 var adminCommands = map[string]func([]string) error{
-	"certs":  listCerts,
-	"revoke": revokeCert,
+	"certs":              listCerts,
+	"revoke":             revokeCert,
+	"inventory":          showInventory,
+	"deactivate-account": deactivateAccount,
 }
 
 func main() {
@@ -50,7 +54,7 @@ func main() {
 	showVersion := flag.Bool("version", false, i18n.T("バージョンを表示して終了", "print the version and exit"))
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("mtls-ca", version.Version)
+		fmt.Println("mtls-ca", version.String())
 		return
 	}
 	if err := run(*configPath); err != nil {
@@ -77,7 +81,7 @@ func run(configPath string) error {
 		log.Warn(w)
 	}
 
-	iss, err := pki.LoadIssuer(cfg.IntermediateCert, cfg.IntermediateKey, cfg.RootCert)
+	iss, err := loadIssuer(cfg)
 	if err != nil {
 		return err
 	}
@@ -123,10 +127,15 @@ func run(configPath string) error {
 	go srv.RunCleanup(ctx, time.Hour)
 	go watchIntermediate(ctx, log, iss, cfg.Cert.Validity.D())
 
+	acmeTLS := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: self.GetCertificate}
+	if err := pki.ApplyKeyExchange(acmeTLS, cfg.KeyExchange); err != nil {
+		return err
+	}
+	warnKeyExchange(log, cfg.KeyExchange)
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: self.GetCertificate},
+		TLSConfig:         acmeTLS,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -164,7 +173,9 @@ func run(configPath string) error {
 		}
 	}
 	log.Info(i18n.T("mtls-ca を起動した", "mtls-ca started"), "version", version.Version, "listen", cfg.Listen, "directory", cfg.ExternalURL+"/acme/directory",
-		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D())
+		"allowed_domains", cfg.Policy.AllowedDomains, "cert_validity", cfg.Cert.Validity.D(),
+		"cert_keys", cfg.Algorithms.CertKeys, "account_algorithms", cfg.Algorithms.AccountAlgorithms, "partner_root_keys", cfg.Algorithms.PartnerRootKeys,
+		"intermediate_signer", cfg.IntermediateSigner != nil)
 
 	select {
 	case err := <-errc:
@@ -180,6 +191,17 @@ func run(configPath string) error {
 		}
 	}
 	return nil
+}
+
+// warnKeyExchange は、既定の鍵交換の方針で GODEBUG が耐量子の鍵交換を外しているときに警告する
+// （明示した方針〔hybrid / cnsa2〕は GODEBUG の影響を受けない）。
+func warnKeyExchange(log *slog.Logger, policy string) {
+	if policy != pki.KeyExchangeDefault {
+		return
+	}
+	if d := pki.MLKEMDisabledByGODEBUG(); len(d) > 0 {
+		log.Warn(i18n.T("GODEBUG で耐量子の鍵交換が外されている。従来の方式でつながる（外すのをやめるか、key_exchange を hybrid にする）", "post-quantum key exchange is disabled by GODEBUG; connections use classical key exchange (stop disabling it, or set key_exchange to hybrid)"), "godebug", d)
+	}
 }
 
 // watchIntermediate は中間 CA の残りの有効期間を起動時と 1 日ごとに確かめ、近ければ警告する。
@@ -226,7 +248,7 @@ func newFederation(cfg *config.CA, iss *pki.Issuer, log *slog.Logger) (*federati
 	if err != nil {
 		return nil, fmt.Errorf("federation.file: %w", err)
 	}
-	b, err := federation.NewBuilder(st, iss.Cert, iss.Key, roots, cfg.Federation.BundleValidity.D(), log)
+	b, err := federation.NewBuilder(st, iss.Cert, iss.Key, roots, cfg.Federation.BundleValidity.D(), cfg.Algorithms.PartnerRootKeys, log)
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("連携版を使えない: %w", "cannot enable federation: %w"), err)
 	}

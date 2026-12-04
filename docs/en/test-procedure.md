@@ -62,10 +62,10 @@ mkdir -p ~/mtls-test && cd ~/mtls-test
 git clone https://github.com/nobumin/mtls_manager src
 cd src
 git checkout develop                       # pick the version (branch or tag) to test
-go build -trimpath -o ../bin/ ./cmd/... ./examples/go/...
+go build -trimpath -o ../bin/ ./cmd/... ./examples/go/... ./examples/extsigner
 sudo install -m 0755 ../bin/mtlsctl ../bin/mtls-ca ../bin/mtls-agent /usr/local/bin/
 cd ~/mtls-test
-ls bin                                     # client mtls-agent mtls-ca mtlsctl server
+ls bin                                     # client extsigner mtls-agent mtls-ca mtlsctl server
 ```
 
 `bin/server` and `bin/client` are the Go application examples using the `mtls` library (`examples/go/`).
@@ -340,7 +340,7 @@ sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
 | AG-03 | `mtlsctl inspect $W/cert.pem` | `Subject: CN=web1.internal.example.com`, `Issuer: CN=Test mTLS CA`, DNS names `[web1.internal.example.com]`, usage `serverAuth, clientAuth`, a lifetime of about 15 minutes | |
 | AG-04 | `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml; echo $?` | `Status:      OK`, `Renewal at:` about 10 minutes after issuance, three lines under `Algorithms:` for the end-entity certificate, intermediate CA and root CA (key type, signature, expiry), exit code 0 | |
 | AG-05 | `sudo systemctl restart mtls-agent@web1`, then `journalctl -u mtls-agent@web1 -n 3 --no-pager` | Only `mtls-agent started`; no new certificate is fetched (the current one is valid) | |
-| AG-06 | `sudo systemctl reload mtls-agent@web1` (renew now), then `journalctl -u mtls-agent@web1 -n 3 --no-pager` and `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml` | `msg="obtaining a certificate" reason="manual renewal request"` → `renewed the certificate`. The serial in `check` differs from AG-04 | |
+| AG-06 | `sudo systemctl reload mtls-agent@web1` (reload the configuration and renew now), then `journalctl -u mtls-agent@web1 -n 4 --no-pager` and `sudo mtls-agent check -config /etc/mtls-agent-web1/config.yaml` | `reloaded the configuration` → `msg="obtaining a certificate" reason="manual renewal request"` → `renewed the certificate`. The serial in `check` differs from AG-04 | |
 | AG-07 | Wait 10 minutes after AG-06 (the `Renewal at:` time in `check`), then `journalctl -u mtls-agent@web1 -n 3 --no-pager` | `msg="obtaining a certificate" reason="renewal time passed"` → `renewed the certificate` → `ran the post-renewal command`, without any action | |
 
 While waiting for AG-07 you can go ahead with AP-01 to AP-08 in 4.
@@ -368,6 +368,57 @@ After AG-09 and AG-10, remove the broken configurations: `sudo rm /etc/mtls-agen
 | ID | Steps | Expected result | Result |
 | --- | --- | --- | --- |
 | AG-12 | `sudo systemctl stop mtls-ca` → `sudo systemctl reload mtls-agent@app1` → `journalctl -u mtls-agent@app1 -n 2 --no-pager` → `sudo systemctl start mtls-ca` → wait about a minute → `journalctl -u mtls-agent@app1 -n 3 --no-pager` | While stopped: `cannot obtain a certificate (will retry)` `… connection refused … retry_in=…`. After the CA starts, the retry logs `renewed the certificate`. The existing certificate keeps working meanwhile | |
+
+### Narrowing accepted algorithms (AG-13 to AG-17)
+
+Narrow the CA's accepted account key signature algorithms to ES384 and move app2's account key to P-384.
+Run AG-14 to AG-17 in a row (meanwhile, web1 and app1 cannot renew because their account keys are P-256).
+
+| ID | Steps | Expected result | Result |
+| --- | --- | --- | --- |
+| AG-13 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -account-algorithms ES384` → `sudo systemctl start mtls-ca` | `Accepted algorithms: cert_keys=(not narrowed) account_algorithms=ES384`. The accounts of web1, app1 and app2 show `KEY` `ecdsa-p256`, `ALG` `ES256` and `STATUS` `rejected`; all certificates are `OK`. The last line is `Impact: 3 / 3 accounts …, 0 / … certificates …` (the number of certificates depends on how many renewals have run) | |
+| AG-14 | Append `algorithms: {account_algorithms: ["ES384"]}` to `/etc/mtls-ca/config.yaml` and run `sudo systemctl restart mtls-ca` → `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` | The startup log shows `account_algorithms=[ES384]`. `renew` fails with `badSignatureAlgorithm` and exit code 1 | |
+| AG-15 | Add `account_key_type: "ecdsa-p384"` to `/etc/mtls-agent-app2/config.yaml` and run `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | "cannot change the account key with keyChange; registering again with EAB" → "replaced the account key from=ecdsa-p256 to=ecdsa-p384 method=eab" → "renewed the certificate", exit code 0. `check` shows `Account key: ecdsa-p384 (ACME signature ES384)`. Because the CA no longer accepts ES256, the warning "cannot deactivate the old account" is logged and `/var/lib/mtls-agent-app2/account.key.old` remains | |
+| AG-16 | `sudo systemctl stop mtls-ca` → find the `ACCOUNT` of app2's old account (`ALG` `ES256`) with `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -affected` → `sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <that value>` → run `inventory -affected` again → `sudo systemctl start mtls-ca` → `sudo rm /var/lib/mtls-agent-app2/account.key.old` | "deactivated account …". The second `inventory` no longer lists app2's old account (the accounts of web1 and app1 remain) | |
+| AG-17 | Remove the `algorithms` line from `/etc/mtls-ca/config.yaml`, run `sudo systemctl restart mtls-ca` → `sudo systemctl reload mtls-agent@web1` → `journalctl -u mtls-agent@web1 -n 3 --no-pager` | web1 logs "renewed the certificate" (removing the narrowing restores the previous behavior) | |
+
+### Using the intermediate CA key through an external signing process (AG-18 to AG-19)
+
+Check that the CA runs with `intermediate_signer`, using the sample external signing process (`bin/extsigner`, which signs with a PEM key file).
+In production, replace it with a command that talks to your HSM / KMS ([operations guide](operations.md#keep-the-intermediate-ca-key-in-an-hsm--kms-intermediate_signer)).
+
+```sh
+sudo install -m 0755 ~/mtls-test/bin/extsigner /usr/local/bin/mtls-extsigner-file
+sudo systemctl stop mtls-ca
+sudo install -d -m 0750 -o root -g mtls-ca /etc/mtls-ca/test
+sudo sed 's#^intermediate_key: .*#intermediate_signer: {command: ["/usr/local/bin/mtls-extsigner-file", "/etc/mtls-ca/intermediate.key"]}#' \
+  /etc/mtls-ca/config.yaml | sudo tee /etc/mtls-ca/test/signer.yaml >/dev/null
+sudo openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /etc/mtls-ca/test/other.key
+sudo chown mtls-ca:mtls-ca /etc/mtls-ca/test/other.key; sudo chmod 0600 /etc/mtls-ca/test/other.key
+sudo sed 's#/etc/mtls-ca/intermediate.key#/etc/mtls-ca/test/other.key#' /etc/mtls-ca/test/signer.yaml | sudo tee /etc/mtls-ca/test/other.yaml >/dev/null
+sudo chown root:mtls-ca /etc/mtls-ca/test/*.yaml; sudo chmod 0640 /etc/mtls-ca/test/*.yaml
+```
+
+| ID | Steps | Expected result | Result |
+| --- | --- | --- | --- |
+| AG-18 | In a first terminal run `sudo -u mtls-ca mtls-ca -config /etc/mtls-ca/test/signer.yaml` and keep it running; in a second terminal run `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?`. When done, press Ctrl+C in the first terminal | "mtls-ca started" in the first terminal shows `intermediate_signer=true`. `renew` logs "renewed the certificate" and exits with 0 | |
+| AG-19 | `sudo -u mtls-ca mtls-ca -config /etc/mtls-ca/test/other.yaml; echo $?` (a command that signs with a key other than the intermediate CA certificate's) | `intermediate_signer: the test signature failed: the external signing process failed: exit status 1: the requested public key does not match this key`, exit code 1 | |
+
+When done, start the CA again with the original configuration.
+
+```sh
+sudo rm -rf /etc/mtls-ca/test
+sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
+```
+
+### Switching the account key with keyChange (AG-20)
+
+While the CA accepts the current key's algorithm, mtls-agent uses ACME keyChange to switch only the key of the same account (the EAB HMAC key is not used).
+Check this by switching app2's account key (made P-384 in AG-15) to P-256.
+
+| ID | Steps | Expected result | Result |
+| --- | --- | --- | --- |
+| AG-20 | Set `account_key_type` in `/etc/mtls-agent-app2/config.yaml` to `"ecdsa-p256"` and run `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` → `sudo ls /var/lib/mtls-agent-app2/` | "replaced the account key from=ecdsa-p384 to=ecdsa-p256 method=keyChange" → "renewed the certificate", exit code 0. `check` shows `Account key: ecdsa-p256 (ACME signature ES256)`. There is no `account.key.new` or `account.key.old` (no old account is left, so nothing needs deactivating) | |
 
 ## 4. Application integration
 
@@ -458,7 +509,7 @@ Stop the Go server example with Ctrl+C in its terminal.
 | Section | Items | Passed | Failed | Notes |
 | --- | --- | --- | --- | --- |
 | 2. CA server | CA-01 to CA-12 | | | |
-| 3. mtls-agent | AG-01 to AG-12 | | | |
+| 3. mtls-agent | AG-01 to AG-20 | | | |
 | 4. Application integration | AP-01 to AP-12 | | | |
 | 5. Revocation and EAB key revocation | RV-01 to RV-07 | | | |
 

@@ -101,7 +101,7 @@ func TestObserveConnStateAndClientTrace(t *testing.T) {
 		if c.Server != tc.server || !slices.Equal(c.PeerNames, []string{tc.peer}) {
 			t.Errorf("%s: server=%v peer=%v", tc.name, c.Server, c.PeerNames)
 		}
-		if c.Version != "TLS 1.3" || c.KeyExchange != tls.X25519MLKEM768.String() || !c.HybridKeyExchange {
+		if c.Version != "TLS 1.3" || c.KeyExchange != tls.X25519MLKEM768.String() || !c.HybridKeyExchange || !c.PostQuantumKeyExchange || c.CipherSuite == "" {
 			t.Errorf("%s: 方式 %+v、TLS 1.3 / X25519MLKEM768 のはず（Go の既定）", tc.name, c)
 		}
 		if c.PeerKeyType != pki.KeyECDSAP256 || c.PeerSignature == "" {
@@ -123,7 +123,7 @@ func TestObserveClassicalKeyExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rec.all()
-	if len(got) != 1 || got[0].KeyExchange != "X25519" || got[0].HybridKeyExchange {
+	if len(got) != 1 || got[0].KeyExchange != "X25519" || got[0].HybridKeyExchange || got[0].PostQuantumKeyExchange {
 		t.Fatalf("記録 %+v、X25519（ハイブリッドではない）の 1 件のはず", got)
 	}
 }
@@ -182,13 +182,21 @@ func TestLogConnection(t *testing.T) {
 	// 方式名は定数から作る（鍵の名前に見える項目へ文字列を直書きすると、gitleaks が秘密情報と誤認する）。
 	kex := tls.X25519MLKEM768.String()
 	mtls.LogConnection(log)(mtls.ConnectionInfo{
-		Server: true, Version: "TLS 1.3", KeyExchange: kex, HybridKeyExchange: true,
+		Server: true, Version: "TLS 1.3", KeyExchange: kex, HybridKeyExchange: true, PostQuantumKeyExchange: true, CipherSuite: "TLS_AES_256_GCM_SHA384",
 		PeerNames: []string{"app1." + testca.Domain}, PeerKeyType: "ecdsa-p256", PeerSignature: "ECDSA-SHA256",
 	})
 	out := buf.String()
-	for _, want := range []string{"category=tls", "tls_version=\"TLS 1.3\"", "key_exchange=" + kex, "hybrid_key_exchange=true", "peer_key=ecdsa-p256", "peer_signature=ECDSA-SHA256"} {
+	for _, want := range []string{"category=tls", "tls_version=\"TLS 1.3\"", "key_exchange=" + kex, "hybrid_key_exchange=true", "post_quantum_key_exchange=true", "cipher_suite=TLS_AES_256_GCM_SHA384", "peer_key=ecdsa-p256", "peer_signature=ECDSA-SHA256"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ログに %s が無い: %s", want, out)
 		}
+	}
+}
+
+// ML-KEM 単体（key_exchange: cnsa2 で使われ得る）は、ハイブリッドではないが耐量子として記録する。暗号スイートも記録する。
+func TestConnectionInfoMLKEM(t *testing.T) {
+	c := mtls.ConnectionInfoOf(tls.ConnectionState{Version: tls.VersionTLS13, CurveID: tls.MLKEM1024, CipherSuite: tls.TLS_AES_256_GCM_SHA384}, true)
+	if c.KeyExchange != tls.MLKEM1024.String() || c.HybridKeyExchange || !c.PostQuantumKeyExchange || c.CipherSuite != "TLS_AES_256_GCM_SHA384" {
+		t.Fatalf("%+v", c)
 	}
 }

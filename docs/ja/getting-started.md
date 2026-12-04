@@ -192,7 +192,7 @@ sudo mtls-agent check -config /etc/mtls-agent/config.yaml
 初回の登録が済めば `eab.hmac` は不要です。削除し、設定の `eab.hmac_file` も消して構いません。
 
 以後、mtls-agent は有効期間の 2/3 が過ぎた時点（24 時間の証明書なら約 16 時間後）に自動で更新します。
-すぐに更新したいときは `sudo systemctl reload mtls-agent`（SIGHUP）を実行します。
+すぐに更新したいときは `sudo systemctl reload mtls-agent`（SIGHUP）を実行します。設定ファイル（`ca_root`・`key_type` など）も読み直すので、設定を変えたときも再起動は要りません。
 
 ## 6. アプリに組み込む
 
@@ -232,8 +232,10 @@ cfg, err := mtls.NewClientTLSConfig(mtls.Config{
 client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
-証明書が更新されると、再起動なしで新しい証明書を使います。動く例は `examples/go/` にあります。
-接続ごとの TLS の版・鍵交換の方式（耐量子のハイブリッドか）・相手の鍵の種類を記録するには、`http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します（[運用ガイド](operations.md#使っている暗号の方式を確かめる)）。
+証明書とルート CA（`CAFile`）のファイルが更新されると、再起動なしで新しいものを使います（`ReloadInterval`、既定 30 秒ごとに確かめる）。動く例は `examples/go/` にあります。
+返り値の `tls.Config` の `VerifyConnection` は差し替えないでください（相手の証明書の検証とホスト名の確認をしています）。接続を許可する相手は `AllowedPeers` で指定し、独自の確認を足すときは元の関数を呼んでから行います。
+検証は `tls` パッケージの標準の検証ではなくライブラリが行うので、接続の `VerifiedChains` は空になります（`r.TLS.VerifiedChains` で検証済みかを判断するコードは動きません）。検証済みの相手の名前は `mtls.PeerNames(r.TLS)` で、証明書の連なりは `r.TLS.PeerCertificates` で取ってください。
+接続ごとの TLS の版・鍵交換の方式（耐量子か）・暗号スイート・相手の鍵の種類を記録するには、`http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します（[運用ガイド](operations.md#使っている暗号の方式を確かめる)）。
 
 ### nginx
 
@@ -251,6 +253,9 @@ server {
     ssl_verify_client       on;
     ssl_verify_depth        2;
     ssl_protocols           TLSv1.2 TLSv1.3;
+    # 相手の key_exchange が cnsa2 なら、TLS 1.3 だけにして ML-KEM-1024 のグループを指定する（OpenSSL 3.5 以降）
+    # ssl_protocols         TLSv1.3;
+    # ssl_ecdh_curve        SecP384r1MLKEM1024:MLKEM1024;
 
     location / {
         if ($mtls_allowed = 0) { return 403; }

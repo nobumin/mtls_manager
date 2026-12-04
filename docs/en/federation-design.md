@@ -205,7 +205,7 @@ are **never used to choose whom to compare fingerprints with** (7-3).
 Import the partner's file in the admin UI (an admin in `admin.operators`) or with `mtlsctl federation import`.
 At this point it is **pending approval** and not part of the trust bundle. On import, mtls-ca checks that:
 
-- the certificate is a valid root CA (self-signed, CA:TRUE, within validity, acceptable key type and size)
+- the certificate is a valid root CA (self-signed, CA:TRUE, within validity, acceptable key type and size). If the CA narrows key types with `algorithms.partner_root_keys`, the key type is in that list (partners outside it are left out of the trust bundle even if approved; for a root CA rotation announcement, both the signing old root and the new root must be in it)
 - `root_sha256` matches the certificate
 - the declared scope satisfies 6-3
 
@@ -253,6 +253,9 @@ Federation is **separate in each direction**. mTLS works both ways only after A 
 - The content is public but **needs integrity**, so mtls-agent fetches it only over its existing connection to the CA (TLS verified with its own root CA)
 - The bundle carries **an epoch, a sequence number, issue time and expiry (default 2 days)** and is signed with the intermediate CA key (JWS).
   mtls-agent checks the signature and rejects replays of old bundles (S-6)
+  - The signature algorithm follows the intermediate CA key (ECDSA, RSA, Ed25519, and post-quantum ML-DSA [RFC 9964]). Root CA rotation announcements are likewise signed with the algorithm of the old root CA key.
+    ML-DSA signatures can only be verified by versions of mtls-agent and mtls-ca that support it, so upgrade the receiving side first
+  - Signing works the same way when the intermediate CA key is behind an external signing process (`intermediate_signer`; HSM / KMS)
   - The **epoch** is a random ID that changes whenever mtls-ca's data is initialized or restored from backup. The **sequence number** increases monotonically within an epoch
   - Within the same epoch, a bundle whose sequence goes backwards is rejected
   - A bundle with a new epoch is accepted only if its signature is valid and **its issue time is newer than the local bundle's**, and this is logged
@@ -293,7 +296,7 @@ mtls-agent writes new outputs (the existing `output.ca` stays your own root CA o
 - Your own scope is taken from the **intermediate CA's name constraints** in your own certificate's fullchain (verified against the root in `CAFile` before use).
   `OwnDomains` is used only to **narrow** it (values broader than the name constraints are ignored with an error log).
   If no scope can be obtained (no or empty name constraints), **no partner is trusted at all**, even with `TrustBundleFile` set (with an error log)
-- The trust bundle is **reloaded without a restart**, like certificates (the current bundle is used via `GetConfigForClient` / `VerifyConnection`)
+- The trust bundle is **reloaded without a restart**, like certificates (the current bundle is used via `VerifyConnection` / `VerifyPeerCertificate`)
 - Checks when reading a bundle (if they fail, that bundle is not used, and the previously accepted bundle is used until its expiry):
   - Signature, epoch, sequence number and expiry (8-1). **When the bundle expires, only the partners' roots are dropped** (your own root comes from
     `CAFile` and stays trusted as before). The drop is logged as an error
