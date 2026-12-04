@@ -190,12 +190,12 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 
 | 相手・機能 | ML-DSA の証明書 |
 | --- | --- |
-| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | 使える（Go 1.27 以降でビルドしたもの） |
-| nginx・curl など OpenSSL を使うもの | **OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない |
+| Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | Go どうしなら使える（Go 1.27 以降でビルドしたもの）。OpenSSL を使うものとの間は次の行 |
+| nginx・curl など OpenSSL を使うもの | OpenSSL を使うものどうしなら、**OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない。**Go 1.27 でビルドしたもの（Go のアプリ・mtls-agent・mtls-ca）との間では、ML-DSA の CA が署名した証明書が通じない**: Go 1.27 は TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)）ため、OpenSSL のクライアントは Go のサーバにクライアント証明書を送らず（Go の側のログは `client didn't provide a certificate`）、OpenSSL のサーバは Go のクライアントとの握手を `handshake failure` で断る（Go 1.27.4 と OpenSSL 3.5.5 で確認）。OpenSSL のクライアントが Go のサーバの証明書を検証すること（ACME サーバへの接続など、クライアント証明書を使わない接続）はできる。Go の対応を待つ |
 | ACME クライアント（lego・certbot・acme.sh・cert-manager など、旧版の mtls-agent） | mtls-ca の ACME サーバの証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないクライアントは ACME サーバにつながらない。**証明書を更新できず、末端の証明書（既定 24 時間）が切れて通信が止まる**。手順 3 の前に、すべてを対応した版（Go 1.27 以降でビルドしたもの、または OpenSSL 3.5 以降を使うもの）にしておく |
 | 上の表に無い TLS の実装（Go 1.27 より前でビルドした Go のアプリ、Java・.NET・rustls・BoringSSL〔Envoy など〕など） | ML-DSA の証明書の検証と、TLS の署名方式（`mldsa44` / `mldsa65` / `mldsa87`）への対応を、移る前に確かめる |
 | TLS 1.2 | **ML-DSA は TLS 1.3 でしか使えない**。TLS 1.2 だけの相手とは、`remote error: tls: internal error` など原因の分かりにくいエラーでつながらない。`mtls.Config.MinVersion`（既定は TLS 1.3）や nginx の `ssl_protocols` で TLS 1.2 を許している場合は、相手が TLS 1.3 を使えることを確かめる |
-| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ。管理者の `key_type` を ML-DSA にするなら、`admin.p12` を作る `openssl pkcs12 -export` にも **OpenSSL 3.5 以降**が要る（playground の bookworm では作れない。`hooks.post_renew` で作っている場合は、更新のたびに失敗する） |
+| 管理画面（ブラウザ） | 管理画面のサーバ証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないブラウザでは開けない。管理者の証明書（`admin.p12`）も同じ。管理者の `key_type` を ML-DSA にするなら、`admin.p12` を作る `openssl pkcs12 -export` にも **OpenSSL 3.5 以降**が要る（Debian bookworm などの OpenSSL 3.0 では作れない。`hooks.post_renew` で作っている場合は、更新のたびに失敗する）。curl など OpenSSL のクライアントで管理画面を開く場合も、Go 1.27 の間は管理者の証明書を送らないので入れない（上の OpenSSL の行） |
 | 連携版 | 使える（トラストバンドルは中間 CA の鍵、ルート CA の入れ替えの予告は古いルート CA の鍵で、ML-DSA の署名〔RFC 9964〕をする）。ただし、**受け取る側を先にこの版以降にする**: 全サーバの mtls-agent（トラストバンドルを確かめる）と、各連携先の mtls-ca・`mtlsctl`（予告を取り込む）。古い版は ML-DSA の署名を読めず、トラストバンドルの更新に失敗し続け、トラストバンドルの有効期限（既定 2 日）が切れると連携先を信頼しなくなる。連携先が `algorithms.partner_root_keys` を狭めていれば、ML-DSA の鍵の種類を足してもらう |
 | ACME のアカウント鍵 | mtls-agent は ECDSA のまま（ACME のクライアント `golang.org/x/crypto/acme` が ML-DSA に対応していない）。CA は ML-DSA（`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`）のアカウント鍵も受け付ける（ML-DSA に対応したほかの ACME クライアント向け）。アカウント鍵で偽造できるのは発行の要求で、EAB 鍵で許可された名前の範囲に限られる。公開鍵は CA にしか渡らない |
 
@@ -207,7 +207,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 [ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。違いは次のとおりです。
 
 1. 手順 1 で、ルート CA を `-key-type ml-dsa-87`、中間 CA を `-key-type ml-dsa-65`（CNSA 2.0 に合わせるなら `ml-dsa-87`）で作る。
-2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.4)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。
+2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.4)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。Go と OpenSSL を使うものが mTLS でつながる組み合わせ（Go のアプリ ⇔ nginx など）があれば、上の表のとおり Go 1.27 では通じないので、手順 3 に進まない。
 3. 手順 3 で中間 CA を切り替えると、管理画面はブラウザから開けなくなる（ブラウザが ML-DSA に対応するまで）。管理画面をブラウザで使い続ける場合は、使うブラウザの対応を確かめてから手順 3 に進む。
 4. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
 
@@ -396,7 +396,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   `cipher_suite` は暗号スイートで、共通鍵暗号が AES-128 か AES-256 かが分かります（CNSA 2.0 は AES-256 を求めます。[セキュリティ設計](security.md#cnsa-20-との対応)）。
 
 - **nginx・curl などの OpenSSL を使うソフト**: ハイブリッド方式を使うかは OpenSSL の版で決まります。
-  OpenSSL 3.5 以降は、既定で `X25519MLKEM768` を優先します。3.4 以前は対応していないので、従来の方式になります（Debian 12 の OpenSSL は 3.0 系。playground の nginx・curl もこれ）。
+  OpenSSL 3.5 以降は、既定で `X25519MLKEM768` を優先します。3.4 以前は対応していないので、従来の方式になります（Debian 12 の OpenSSL は 3.0 系。playground の nginx・curl は Debian 13 の OpenSSL 3.5 なので、ハイブリッドになる）。
   - 版は `openssl version`（curl は `curl --version`）で確かめます。
   - nginx は、`ssl_ecdh_curve` を指定しなければ（既定の `auto`）OpenSSL の既定に従います。実際の方式は、`log_format` に `$ssl_curve`（nginx 1.21.5 以降）を足すと接続ごとに記録できます。
   - Go のアプリが受ける側なら、上の `LogConnection` のログで相手（curl・nginx）の方式が分かります。
@@ -482,6 +482,8 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 4. **mtls-ca の `algorithms` を設定して再起動**します（起動時のログに `cert_keys`・`account_algorithms`・`partner_root_keys` が出ます）。問題があれば、設定を戻して再起動すれば元に戻ります。
 
 古いアカウントを無効化しないまま狭めると、設定を戻したときに古い鍵が再び使えるようになります。狭める前に 3. で整理してください。
+
+playground では、アカウント鍵の入れ替えから狭めるまでを `./rotate-account-key.sh` で練習できます（順番を間違えた場合の後始末も含む。[playground](../playground/README.md#5-2-アカウント鍵を入れ替えて受け付ける方式を狭める)）。
 
 ## バックアップ
 

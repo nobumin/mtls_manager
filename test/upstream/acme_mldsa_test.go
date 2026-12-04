@@ -23,7 +23,7 @@ import (
 )
 
 // TestACMEClientMLDSA は、mtls-agent の ACME のクライアント golang.org/x/crypto/acme が
-// ML-DSA のアカウント鍵に対応したかを確かめる（#19）。CA（mtls-ca）は ML-DSA のアカウント鍵を受け付ける。
+// ML-DSA のアカウント鍵に対応したかを確かめる（#37）。CA（mtls-ca）は ML-DSA のアカウント鍵を受け付ける。
 func TestACMEClientMLDSA(t *testing.T) {
 	for _, kt := range []string{pki.KeyMLDSA44, pki.KeyMLDSA65, pki.KeyMLDSA87} {
 		t.Run(kt, func(t *testing.T) {
@@ -42,7 +42,7 @@ func TestACMEClientMLDSA(t *testing.T) {
 			case errors.Is(err, acme.ErrUnsupportedKey) || err != nil && strings.Contains(err.Error(), acme.ErrUnsupportedKey.Error()):
 				t.Logf("golang.org/x/crypto/acme は %s のアカウント鍵にまだ対応していない", kt)
 			case err == nil:
-				t.Fatalf("golang.org/x/crypto/acme が %s のアカウント鍵で登録できた。#19 の mtls-agent の作業（account_key_type に ML-DSA を足す）を始め、この試験を消す", kt)
+				t.Fatalf("golang.org/x/crypto/acme が %s のアカウント鍵で登録できた。#37 の mtls-agent の作業（account_key_type に ML-DSA を足す）を始め、この試験を消す", kt)
 			default:
 				t.Fatalf("golang.org/x/crypto/acme のふるまいが変わった（%s のアカウント鍵で ErrUnsupportedKey 以外のエラー）。対応の途中か、CA との食い違いの可能性がある: %v", kt, err)
 			}

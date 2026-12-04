@@ -260,7 +260,7 @@ sudo systemctl start mtls-ca
 | 四半期 | バックアップから復旧できるかを試す（14 の手順を別環境で） |
 | 2 年ごと（残り 30 日まで） | 中間 CA の更新（[運用ガイド](operations.md#中間-ca-を更新する有効期限の前)） |
 | 10 年ごと（残り 1 年から計画） | ルート CA の入れ替え（[運用ガイド](operations.md#ルート-ca-を入れ替える)） |
-| 年 1 回 | ルート CA の入れ替えを playground で練習する（`rotate-root.sh`。方式が破られたときに急いで行えるように） |
+| 年 1 回 | ルート CA とアカウント鍵の入れ替えを playground で練習する（`rotate-root.sh`・`rotate-account-key.sh`。方式が破られたときに急いで行えるように） |
 
 ## 12. 障害時の影響と対応
 

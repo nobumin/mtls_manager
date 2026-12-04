@@ -6,14 +6,22 @@
 #   3. CA を新しい中間 CA に切り替え、管理者の証明書を新しい方式の鍵ですぐ取り直す（管理画面は新しい系統の証明書だけを受け入れる）
 #   4. 各サーバの鍵の種類（key_type）も別の方式にして、SIGHUP ですぐ更新する
 #   5. 古いルート CA を外す（ca_root を変えて SIGHUP）
-# 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096。中間 CA・各サーバ・管理者の鍵は、RSA なら rsa-3072、それ以外は ecdsa-p256）
+# 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096）。中間 CA・各サーバ・管理者の鍵は、ルート CA に合わせて次のとおり:
+#   rsa-* → rsa-3072、ml-dsa-44 → ml-dsa-44、ml-dsa-65 / ml-dsa-87 → ml-dsa-65（耐量子の署名。運用ガイドの「耐量子の署名（ML-DSA）へ移る」）、それ以外 → ecdsa-p256
+# ML-DSA に入れ替えると、管理画面はブラウザで開けなくなる（ブラウザが ML-DSA に対応していないため。curl では開ける）。
+# ブラウザで使うには、もう一度 ECDSA などに入れ替える（./rotate-root.sh ecdsa-p384）。
 # ルート CA が変わるので、管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。
 set -euo pipefail
 cd "$(dirname "$0")"
 
 DOMAIN=playground.internal
 ROOT_KEY=${1:-rsa-4096}
-case "$ROOT_KEY" in rsa-*) KEY=rsa-3072 ;; *) KEY=ecdsa-p256 ;; esac
+case "$ROOT_KEY" in
+  rsa-*) KEY=rsa-3072 ;;
+  ml-dsa-44) KEY=ml-dsa-44 ;;
+  ml-dsa-*) KEY=ml-dsa-65 ;;
+  *) KEY=ecdsa-p256 ;;
+esac
 STAMP=$(date +%Y%m%d%H%M%S)
 NEW=/var/lib/mtls-ca/offline-$STAMP
 
@@ -39,6 +47,21 @@ for s in mtls-manager server-a server-b; do
   [ -n "$(dc ps -q --status running "$s")" ] || fail "$(t "$s が動いていない。先に $DC up -d を実行する" "$s is not running; run $DC up -d first")"
 done
 m test -f /etc/mtls-agent-admin/config.yaml || fail "$(t "まだ初期設定をしていない。先に ./setup.sh を実行する" "not set up yet; run ./setup.sh first")"
+# Go 1.27 は TLS の signature_algorithms_cert から ML-DSA を外している（go.dev/issue/82536）。このため、ML-DSA の CA が署名した証明書は、
+# Go（server-a・mtls-ca）と OpenSSL（server-b の nginx・curl）の間で通じない（どちらの向きも）。進めると 4/5 で server-b ⇔ server-a が止まるので、始める前に止める。
+# Go の版では判定しない（初版・rc の表示が違ううえ、Go 1.28 以降で戻るとは限らない）。Go が戻すと test/upstream/tls_mldsa_cert_test.go が
+# 失敗するので（#37）、そのときこの case を外す。
+case "$KEY" in
+  ml-dsa-*)
+    fail "$(t "ML-DSA への入れ替えは、この playground ではまだ通しで行えない（README の「playground でできないこと」）。
+Go 1.27 は TLS の signature_algorithms_cert から ML-DSA を外している（go.dev/issue/82536）ため、ML-DSA の CA が署名した証明書は、
+Go（server-a・mtls-ca）と OpenSSL（server-b の nginx・curl）の間で通じない（どちらの向きも）。進めると 4/5 で server-b ⇔ server-a が止まる。
+Go が対応したら、この確認を外す（#37）。" "Rotating to ML-DSA cannot be completed in this playground yet (see \"What the playground cannot do\" in the README).
+Go 1.27 omits ML-DSA from the TLS signature_algorithms_cert extension (go.dev/issue/82536), so certificates signed by an ML-DSA CA do not work
+between Go (server-a, mtls-ca) and OpenSSL (nginx and curl on server-b), in either direction. Proceeding would stop server-b <-> server-a at 4/5.
+This check will be removed once Go supports it (#37).")"
+    ;;
+esac
 
 START=$(date +%s)
 elapsed() { echo "$(( $(date +%s) - START ))"; }
@@ -131,4 +154,14 @@ printf '%s\n' "server-a:"
 dc exec -T server-a mtls-agent check -config /etc/mtls-agent/config.yaml | sed -n '/^  /p'
 printf '%s\n' "$(t "管理者:" "administrator:")"
 m mtls-agent check -config /etc/mtls-agent-admin/config.yaml | sed -n '/^  /p'
-printf '%s\n' "$(t "管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。" "To open the admin UI, import the new out/root.crt and out/admin.p12 into your browser again.")"
+case "$KEY" in
+  ml-dsa-*)
+    # 管理画面のサーバ証明書も ML-DSA の中間 CA が署名するので、ML-DSA に対応していないブラウザでは開けない
+    printf '%s\n' "$(t "管理画面は、ブラウザでは開けない（ブラウザが ML-DSA に対応していないため）。curl（OpenSSL 3.5）なら開ける:" "The admin UI cannot be opened in a browser (browsers do not support ML-DSA). curl (OpenSSL 3.5) can open it:")"
+    printf '  %s\n' "$DC exec mtls-manager curl --cacert /out/root.crt --cert /out/admin.crt --key /out/admin.key https://ca.$DOMAIN:9443/"
+    printf '%s\n' "$(t "ブラウザで使うには、もう一度入れ替える（./rotate-root.sh ecdsa-p384）。" "To use it in a browser, rotate again (./rotate-root.sh ecdsa-p384).")"
+    ;;
+  *)
+    printf '%s\n' "$(t "管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。" "To open the admin UI, import the new out/root.crt and out/admin.p12 into your browser again.")"
+    ;;
+esac

@@ -81,7 +81,12 @@ func TestFederationWorkflowInAdminUI(t *testing.T) {
 		t.Errorf("申請者が承認できた: status = %d", res.StatusCode)
 	}
 	// 別の管理者: 指紋が違う・確認なしは拒否、正しければ承認。
-	if res, _ := post(t, op2, base+"/federation/approve", url.Values{"csrf": {tok2}, "id": {"b-corp"}, "fingerprint": {"00" + fp[2:]}, "confirm": {"yes"}}, nil); res.StatusCode != http.StatusBadRequest {
+	// 違う指紋は先頭の 1 バイトを変えて作る（"00" に決め打ちすると、本物が "00" で始まるとき〔256 回に 1 回〕同じ指紋になる）。
+	wrong := "00" + fp[2:]
+	if strings.HasPrefix(fp, "00") {
+		wrong = "FF" + fp[2:]
+	}
+	if res, _ := post(t, op2, base+"/federation/approve", url.Values{"csrf": {tok2}, "id": {"b-corp"}, "fingerprint": {wrong}, "confirm": {"yes"}}, nil); res.StatusCode != http.StatusBadRequest {
 		t.Errorf("違う指紋で承認できた: status = %d", res.StatusCode)
 	}
 	if res, _ := post(t, op2, base+"/federation/approve", url.Values{"csrf": {tok2}, "id": {"b-corp"}, "fingerprint": {fp}}, nil); res.StatusCode != http.StatusBadRequest {
