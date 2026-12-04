@@ -86,7 +86,7 @@ mtls_manager の設定で CNSA 2.0 の各要件にどこまで合わせられる
 | CNSA 2.0 の要件 | mtls_manager での対応 | 状態 |
 | --- | --- | --- |
 | 鍵の確立: ML-KEM-1024 | `key_exchange: cnsa2`（ライブラリは `KeyExchange: "cnsa2"`）で、TLS 1.3 の鍵交換を `SecP384r1MLKEM1024`（P-384 と ML-KEM-1024 のハイブリッド）と `MLKEM1024`（ML-KEM-1024 単体）に限る。mtls-agent・mtls-ca（ACME サーバ・管理画面）・`mtls` ライブラリに効く（[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。ACME のチャレンジの検証の通信は対象外（http-01 は平文、tls-alpn-01 は Go の既定の鍵交換）。やり取りするのは公開されてよい値で、秘密は含まない | 対応 |
-| 電子署名: ML-DSA-87 | ルート CA・中間 CA（`mtlsctl` の `-key-type ml-dsa-87`）と末端（`key_type: ml-dsa-87`）の証明書。ACME のアカウント鍵は既定で ECDSA P-256（ES256）。mtls-agent の `account_key_type: ecdsa-p384` で ECDSA P-384（ES384）にでき、CA の `algorithms.account_algorithms: [ES384]` で P-256 を止められる（mtls-agent は ML-DSA のアカウント鍵を使えない。`golang.org/x/crypto/acme` が未対応。CA は ML-DSA-87 のアカウント鍵も受け付ける）。連携版の署名（JWS）は中間 CA・ルート CA の鍵の方式で、ML-DSA-87 の鍵なら ML-DSA-87 | 一部（mtls-agent のアカウント鍵。[#19](https://github.com/nobumin/mtls_manager/issues/19)） |
+| 電子署名: ML-DSA-87 | ルート CA・中間 CA（`mtlsctl` の `-key-type ml-dsa-87`）と末端（`key_type: ml-dsa-87`）の証明書。ACME のアカウント鍵は既定で ECDSA P-256（ES256）。mtls-agent の `account_key_type: ecdsa-p384` で ECDSA P-384（ES384）にでき、CA の `algorithms.account_algorithms: [ES384]` で P-256 を止められる（mtls-agent は ML-DSA のアカウント鍵を使えない。`golang.org/x/crypto/acme` が未対応。CA は ML-DSA-87 のアカウント鍵も受け付ける）。連携版の署名（JWS）は中間 CA・ルート CA の鍵の方式で、ML-DSA-87 の鍵なら ML-DSA-87 | 一部（mtls-agent のアカウント鍵。[#37](https://github.com/nobumin/mtls_manager/issues/37)） |
 | 共通鍵暗号: AES-256 | TLS 1.3 の暗号スイートは Go では設定できない。Go が受ける側のときは、AES の命令を持つ CPU なら AES-128-GCM を選ぶ（相手が AES-256 を優先していても。OpenSSL 3.5.5 の相手で確認済み）。nginx など OpenSSL の側で `ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;` と限れば、Go のクライアントも AES-256 でつながる（nginx 1.29 / OpenSSL 3.5.5 で確認済み）。使った暗号スイートは `mtls.LogConnection` の `cipher_suite` で確かめられる | Go どうしの接続では不可（Go の制約） |
 | ハッシュ: SHA-384 以上 | TLS 1.3 の握手のハッシュは暗号スイートで決まる（`TLS_AES_256_GCM_SHA384` なら SHA-384、`TLS_AES_128_GCM_SHA256` なら SHA-256）。ML-DSA の署名は内部で SHAKE256 を使う。署名・MAC で SHA-256 を使うのは、ACME のアカウント鍵の署名（既定の ES256。P-256 と SHA-256。`account_key_type: ecdsa-p384` なら ES384）・EAB の HMAC（HS256。初回の登録で使う。`golang.org/x/crypto/acme` が HS256 に固定している）・連携版の署名（鍵が P-256 なら ES256。ML-DSA の鍵なら SHA-256 を使わない）。このほかの SHA-256 は、ACME の手順で決まっているもの（チャレンジの検証、RFC 8555）・管理画面の CSRF 対策の HMAC・表示用の証明書の指紋とトラストバンドルの ETag | 一部（握手は共通鍵暗号と同じ。アカウント鍵・EAB は SHA-256） |
 | ソフトウェア・ファームウェアの署名: LMS / XMSS | mtls_manager の範囲外 | — |
@@ -124,10 +124,10 @@ NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価�
 | 項目 | 予定 |
 | --- | --- |
 | `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
-| 耐量子の署名（ML-DSA）の残り: mtls-agent の ACME のアカウント鍵（`golang.org/x/crypto/acme` の対応待ち）、管理画面をブラウザで使えるようにする | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
+| 耐量子の署名（ML-DSA）の残り: mtls-agent の ACME のアカウント鍵（`golang.org/x/crypto/acme` の対応待ち）、管理画面をブラウザで使えるようにする | [#37](https://github.com/nobumin/mtls_manager/issues/37) |
 | ライブラリでの失効の確認（中間 CA の鍵の HSM / KMS 対応は `intermediate_signer` で済み。ルート CA の鍵は、オフラインの端末のファイルのまま） | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 | Go どうしの接続を AES-256 に限る（CNSA 2.0） | Go が TLS 1.3 の暗号スイートの設定を持たないため、Go の対応を待つ（[CNSA 2.0 との対応](#cnsa-20-との対応)） |
-| ML-DSA の証明書を Go と OpenSSL（nginx・curl）の間で使う。Go 1.27 は TLS の `signature_algorithms_cert` から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)） | Go の対応を待つ（[運用ガイド](operations.md#移る前に確かめること)） |
+| ML-DSA の証明書を Go と OpenSSL（nginx・curl）の間で使う。Go 1.27 は TLS の `signature_algorithms_cert` から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)） | Go の対応を待つ（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査 `weekly.yml` の `test/upstream/` で、戻った週に知らせる。[運用ガイド](operations.md#移る前に確かめること)） |
 | 格子以外の耐量子の署名（SLH-DSA、FIPS 205。ハッシュに基づく）。ML-DSA と ML-KEM はどちらも格子に基づくので、格子への攻撃が進んだときの移り先になる | Go の標準ライブラリの対応を待つ（定期検査 `weekly.yml` の `test/upstream/` で、入った週に知らせる） |
 
 ## 実装上の判断

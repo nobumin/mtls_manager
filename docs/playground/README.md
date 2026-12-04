@@ -86,9 +86,9 @@ Docker だけで、**プライベートネットワークの 2 台のサーバ�
 
 | できないこと | 理由 |
 | --- | --- |
-| 耐量子の署名 ML-DSA への入れ替え（`./rotate-root.sh ml-dsa-87`） | Go 1.27 は、TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外しています（[go.dev/issue/82536](https://go.dev/issue/82536)）。このため、ML-DSA の CA が署名した証明書は、Go（server-a・mtls-ca）と OpenSSL 3.5（server-b の nginx・curl）の間で通じません（どちらの向きも。Go どうし、OpenSSL どうしは通じる）。`rotate-root.sh` は、途中で通信が止まらないよう、始める前に止まります。Go が対応した版でビルドすれば実行できます |
+| 耐量子の署名 ML-DSA への入れ替え（`./rotate-root.sh ml-dsa-87`） | Go 1.27 は、TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外しています（[go.dev/issue/82536](https://go.dev/issue/82536)）。このため、ML-DSA の CA が署名した証明書は、Go（server-a・mtls-ca）と OpenSSL 3.5（server-b の nginx・curl）の間で通じません（どちらの向きも。Go どうし、OpenSSL どうしは通じる）。`rotate-root.sh` は、途中で通信が止まらないよう、始める前に止まります。Go が対応した版でビルドすれば実行できます（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査で見張っている） |
 | 管理画面を ML-DSA の証明書で使う | 今のブラウザが ML-DSA の証明書に対応していない |
-| mtls-agent のアカウント鍵を ML-DSA にする | ACME のクライアント（`golang.org/x/crypto/acme`）が対応していない（[#19](https://github.com/nobumin/mtls_manager/issues/19)。定期検査で対応を見張っている） |
+| mtls-agent のアカウント鍵を ML-DSA にする | ACME のクライアント（`golang.org/x/crypto/acme`）が対応していない（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査で対応を見張っている） |
 | 中間 CA の鍵を外部の署名プロセス（HSM / KMS）に置く（`intermediate_signer`） | イメージに署名プロセスの見本（`examples/extsigner`）を入れていない |
 | 連携版（別々の mtls-manager の間の信頼） | CA が 1 つしかない |
 | 定期検査（依存ライブラリ・Go の対応の見張り） | GitHub Actions でだけ動く |
