@@ -49,17 +49,17 @@ done
 m test -f /etc/mtls-agent-admin/config.yaml || fail "$(t "まだ初期設定をしていない。先に ./setup.sh を実行する" "not set up yet; run ./setup.sh first")"
 # Go 1.27 は TLS の signature_algorithms_cert から ML-DSA を外している（go.dev/issue/82536）。このため、ML-DSA の CA が署名した証明書は、
 # Go（server-a・mtls-ca）と OpenSSL（server-b の nginx・curl）の間で通じない（どちらの向きも）。進めると 4/5 で server-b ⇔ server-a が止まるので、始める前に止める。
+# Go の版では判定しない（初版・rc の表示が違ううえ、Go 1.28 以降で戻るとは限らない）。Go が戻すと test/upstream/tls_mldsa_cert_test.go が
+# 失敗するので（#37）、そのときこの case を外す。
 case "$KEY" in
   ml-dsa-*)
-    if m mtls-agent version | grep -q '(go1\.27\.'; then
-      fail "$(t "ML-DSA への入れ替えは、この playground ではまだ通しで行えない（README の「playground でできないこと」）。
+    fail "$(t "ML-DSA への入れ替えは、この playground ではまだ通しで行えない（README の「playground でできないこと」）。
 Go 1.27 は TLS の signature_algorithms_cert から ML-DSA を外している（go.dev/issue/82536）ため、ML-DSA の CA が署名した証明書は、
 Go（server-a・mtls-ca）と OpenSSL（server-b の nginx・curl）の間で通じない（どちらの向きも）。進めると 4/5 で server-b ⇔ server-a が止まる。
-Go が対応した版でビルドすると実行できる。" "Rotating to ML-DSA cannot be completed in this playground yet (see \"What the playground cannot do\" in the README).
+Go が対応したら、この確認を外す（#37）。" "Rotating to ML-DSA cannot be completed in this playground yet (see \"What the playground cannot do\" in the README).
 Go 1.27 omits ML-DSA from the TLS signature_algorithms_cert extension (go.dev/issue/82536), so certificates signed by an ML-DSA CA do not work
 between Go (server-a, mtls-ca) and OpenSSL (nginx and curl on server-b), in either direction. Proceeding would stop server-b <-> server-a at 4/5.
-It runs once the playground is built with a Go version that supports it.")"
-    fi
+This check will be removed once Go supports it (#37).")"
     ;;
 esac
 

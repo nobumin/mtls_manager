@@ -30,7 +30,7 @@ func TestTLSMLDSACertSignatureAlgorithms(t *testing.T) {
 		t.Fatalf("ClientHello の signature_algorithms に ML-DSA が無い（%s）。ふるまいが変わったので確かめる: %v", runtime.Version(), sigAlgs)
 	}
 	if hasMLDSA(certSigAlgs) {
-		t.Fatalf("Go の crypto/tls が signature_algorithms_cert に ML-DSA を戻した（%s）。#37 の作業（playground の rotate-root.sh の ML-DSA を止める条件を外して "+
+		t.Fatalf("Go の crypto/tls が signature_algorithms_cert に ML-DSA を戻した（%s）。#37 の作業（playground の rotate-root.sh の ML-DSA を止める case を外して "+
 			"./rotate-root.sh ml-dsa-87 を通しで確かめ、運用ガイド・セキュリティ設計の互換性の表と playground の README の「できないこと」を直す）を始め、この試験を消す: %v",
 			runtime.Version(), certSigAlgs)
 	}

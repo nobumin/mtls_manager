@@ -138,7 +138,7 @@ note "$(t "account_key_type を $NEW_TYPE にして取り直す。今の鍵で�
 set_account_key_type mtls-manager "$NEW_TYPE"
 out=$(./renew-admin.sh --quiet 2>&1) || { printf '%s\n' "$out"; fail "$(t "管理者の証明書を取り直せない" "cannot re-obtain the administrator certificate")"; }
 printf '%s\n' "$out" | grep -E 'method=|keyChange|\.old' | sed 's/^/     /' || true
-note "$(t "（keyChange の失敗の理由が account does not exist と出るのは、今の鍵の要求が拒否され、アカウントを引けないため）" "(keyChange fails with \"account does not exist\" because requests with the current key are refused, so the account cannot be looked up)")"
+note "$(t "（keyChange の失敗の理由には、今の鍵の方式が CA に受け付けられないこと〔badSignatureAlgorithm〕が出る）" "(the keyChange failure reason shows that the CA no longer accepts the current key type [badSignatureAlgorithm])")"
 note "$(t "管理者: $(account_line mtls-manager)" "administrator: $(account_line mtls-manager)")"
 verify
 
