@@ -259,7 +259,7 @@ Adjust the location in your backups ([14.](#14-backup-and-restore)) accordingly.
 | Quarterly | Test restoring from backup (section 14, in a separate environment) |
 | Every 2 years (before 30 days remain) | Rotate the intermediate ([operations guide](operations.md#rotating-the-intermediate-ca-before-it-expires)) |
 | Every 10 years (plan from 1 year before) | Rotate the root ([operations guide](operations.md#rotating-the-root-ca)) |
-| Yearly | Drill a root CA rotation in the playground (`rotate-root.sh`, so you can do it quickly when an algorithm is broken) |
+| Yearly | Drill rotating the root CA and the account keys in the playground (`rotate-root.sh`, `rotate-account-key.sh`, so you can do it quickly when an algorithm is broken) |
 
 ## 12. Failure impact and response
 

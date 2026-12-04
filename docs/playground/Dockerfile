@@ -4,14 +4,14 @@
 #   target server-b … nginx ＋ mtls-agent
 # 体験用なので、どのコンテナも root で動かし、アプリと mtls-agent を同じコンテナで動かす（本番の構成ではない）。
 
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ ./cmd/... ./examples/go/server
 
-FROM debian:bookworm-slim AS base
+FROM debian:trixie-slim AS base
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl openssl \
  && rm -rf /var/lib/apt/lists/*
@@ -29,7 +29,7 @@ COPY docs/playground/server-a/entrypoint.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 # nginx の公式イメージには curl が入っているので、追加のパッケージは要らない
-FROM nginx:1.29-bookworm AS server-b
+FROM nginx:1.29-trixie AS server-b
 COPY --from=build /out/mtls-agent /usr/local/bin/
 COPY docs/playground/scripts/wait-and-run-agent.sh /usr/local/bin/
 COPY docs/playground/server-b/nginx.conf /etc/nginx/conf.d/default.conf

@@ -430,8 +430,14 @@ func TestAccountKeyTypeReplacesNarrowedAccount(t *testing.T) {
 
 	cfg.AccountKeyType = pki.KeyECDSAP384
 	a := newAgent(t, cfg, ca)
+	var logs strings.Builder
+	a.log = slog.New(slog.NewTextHandler(&logs, nil))
 	if err := a.Obtain(ctx); err != nil {
 		t.Fatalf("account_key_type を ecdsa-p384 にしても取得できない: %v", err)
+	}
+	// keyChange ができなかった理由は、CA が今の鍵の方式を受け付けないこと（"account does not exist" ではない）。
+	if !strings.Contains(logs.String(), "badSignatureAlgorithm") || strings.Contains(logs.String(), "account does not exist") {
+		t.Fatalf("keyChange の失敗の理由が badSignatureAlgorithm になっていない: %s", logs.String())
 	}
 	if kt, alg, err := a.AccountKeyInfo(); err != nil || kt != pki.KeyECDSAP384 || alg != pki.AccountES384 {
 		t.Fatalf("置き換えた後のアカウント鍵: %s %s %v", kt, alg, err)

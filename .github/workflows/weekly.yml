@@ -3,7 +3,7 @@ name: 定期検査
 # コードを変えていなくても、依存ライブラリに新しい脆弱性が公表されることがあるので、
 # develop と main を週 1 回 govulncheck で確かめる（ci.yml は PR のときだけ動くため）。
 # あわせて、待っている機能に依存ライブラリ・Go の標準ライブラリが対応したかを確かめる（upstream。
-# #19: x/crypto/acme の ML-DSA、標準ライブラリの SLH-DSA）。
+# #37: x/crypto/acme の ML-DSA、crypto/tls の signature_algorithms_cert の ML-DSA。標準ライブラリの SLH-DSA）。
 # schedule は既定のブランチ（main）にあるこのファイルで動く。develop に入れただけでは動かない。
 on:
   schedule:

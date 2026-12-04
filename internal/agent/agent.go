@@ -343,7 +343,15 @@ func (a *Agent) rolloverAccountKey(ctx context.Context, old, key crypto.Signer) 
 	if _, err := a.newACMEClient(key).GetReg(ctx, ""); err == nil {
 		return true, nil
 	}
-	return false, a.newACMEClient(old).AccountKeyRollover(ctx, key)
+	// 今の鍵のアカウントを先に引く。AccountKeyRollover は、アカウントを引けなかった理由（CA が今の鍵の方式をもう受け付けない
+	// badSignatureAlgorithm など）を捨てて "account does not exist" を返すので、ここで引いて本当の理由を返す。
+	c := a.newACMEClient(old)
+	acct, err := c.GetReg(ctx, "")
+	if err != nil {
+		return false, err
+	}
+	c.KID = acme.KeyID(acct.URI)
+	return false, c.AccountKeyRollover(ctx, key)
 }
 
 func (a *Agent) newACMEClient(key crypto.Signer) *acme.Client {
