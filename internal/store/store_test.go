@@ -87,3 +87,36 @@ func TestResetProcessingChallenges(t *testing.T) {
 		t.Fatalf("processing のまま: %+v", got.Challenges)
 	}
 }
+
+// ChangeAccountKey は thumbprint の索引も付け替える。使われている鍵・変わった後の古い thumbprint・無効なアカウントは拒否する。
+func TestChangeAccountKey(t *testing.T) {
+	db := openTest(t)
+	for _, a := range []*Account{
+		{ID: "a", Status: StatusValid, JWK: []byte(`{"k":"a"}`), Thumbprint: "tp-a"},
+		{ID: "b", Status: StatusValid, JWK: []byte(`{"k":"b"}`), Thumbprint: "tp-b"},
+		{ID: "d", Status: StatusDeactivated, JWK: []byte(`{"k":"d"}`), Thumbprint: "tp-d"},
+	} {
+		if _, _, err := db.CreateAccount(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, inUse, err := db.ChangeAccountKey("a", "tp-a", []byte(`{"k":"b"}`), "tp-b"); !errors.Is(err, ErrKeyInUse) || inUse != "b" {
+		t.Fatalf("別のアカウントの鍵へ入れ替えた: %q %v", inUse, err)
+	}
+	acct, _, err := db.ChangeAccountKey("a", "tp-a", []byte(`{"k":"a2"}`), "tp-a2")
+	if err != nil || acct.Thumbprint != "tp-a2" || string(acct.JWK) != `{"k":"a2"}` {
+		t.Fatalf("入れ替えられない: %+v %v", acct, err)
+	}
+	if got, err := db.AccountByThumbprint("tp-a2"); err != nil || got.ID != "a" {
+		t.Fatalf("新しい thumbprint で引けない: %+v %v", got, err)
+	}
+	if _, err := db.AccountByThumbprint("tp-a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("古い thumbprint で引ける: %v", err)
+	}
+	if _, _, err := db.ChangeAccountKey("a", "tp-a", []byte(`{"k":"a3"}`), "tp-a3"); !errors.Is(err, ErrKeyChanged) {
+		t.Fatalf("古い thumbprint のまま入れ替えた: %v", err)
+	}
+	if _, _, err := db.ChangeAccountKey("d", "tp-d", []byte(`{"k":"d2"}`), "tp-d2"); !errors.Is(err, ErrKeyChanged) {
+		t.Fatalf("無効なアカウントの鍵を入れ替えた: %v", err)
+	}
+}

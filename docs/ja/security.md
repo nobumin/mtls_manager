@@ -43,7 +43,8 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 項目 | 内容・推奨 |
 | --- | --- |
 | CA サーバ自体の侵害 | 中間 CA の鍵で、名前制約の範囲内の任意の証明書を作られる。CA サーバは専用にし、ログインできる人を限り、OS を最新に保つ |
-| 証明書を受け取るサーバの侵害 | そのサーバの秘密鍵で、そのサーバとしてふるまわれる。EAB 鍵を取り消し、必要なら失効させる |
+| 証明書を受け取るサーバの侵害 | そのサーバの秘密鍵で、そのサーバとしてふるまわれる。EAB 鍵を取り消し、必要なら失効させる。アカウント鍵（`account_key`）も盗まれたとみなす（次の行） |
+| アカウント鍵の盗難（keyChange による乗っ取り） | 盗んだアカウント鍵があれば、ACME の keyChange で、そのアカウントの鍵を自分の鍵に替えられる（今の鍵の署名だけで行え、EAB は要らない。RFC 8555 のとおり）。替えられると、正規のサーバが `account_key_type` を変えて鍵を入れ替えても（keyChange は失敗し、EAB で別のアカウントを登録する。古い鍵のアカウントはもう無いので無効化できない）、`algorithms.account_algorithms` で方式を狭めても（盗んだ側が残す方式の鍵に替えていれば）、盗んだ側のアカウントは有効なまま残る。`mtls-ca inventory` でも正規の入れ替えと見分けられない。**アカウント鍵を盗まれた疑いがあるときは、サーバ側の鍵の入れ替えでは足りない。そのアカウントの EAB 鍵を取り消すか（keyChange の後もアカウントは同じ EAB 鍵に結び付いているので止まる）、`mtls-ca deactivate-account` で無効化する**。正規のサーバは、新しい EAB 鍵で登録し直す |
 | 失効の即時の反映 | v0.x のライブラリと mtls-agent は CRL を確かめない。nginx の `ssl_crl` も、ルート CA の CRL が無いため、この CA の CRL だけでは使えない（ルート CA の CRL を作る機能は今後の課題）。短い有効期間で被害の時間を限る設計（[運用ガイド](operations.md#証明書を失効させる)） |
 | 鍵の保護（HSM / KMS） | 既定では鍵はファイル（PEM）。CA サーバのディスクの暗号化を推奨。中間 CA の鍵は `intermediate_signer` で HSM / KMS に置ける（HSM / KMS とつなぐコマンドは利用者が用意する。[運用ガイド](operations.md#中間-ca-の鍵を-hsm--kms-に置くintermediate_signer)）。HSM / KMS に置いても、CA サーバが侵害されている間は署名させられる（鍵の持ち出しは防げる） |
 | EAB 鍵・HMAC の受け渡し | 安全な経路（scp など）で運ぶ。初回の登録後は対象サーバから削除する |
@@ -74,7 +75,7 @@ mtls_manager が何を守り、何を守れないかをまとめます。導入�
 | 中間 CA の鍵の置き場所 | ファイルか、外部の署名プロセス（`intermediate_signer`。HSM / KMS）。HSM / KMS が新しい方式（ML-DSA など）に対応していなくても、その方式の中間 CA をファイルの鍵で作って移れる（方式の切り替えを HSM / KMS の対応待ちにしない）。どちらでも、署名は中間 CA の証明書の公開鍵で検証してから使う |
 | 耐量子のハイブリッド鍵交換 | Go 1.27 の既定により、Go どうしの接続（`mtls` ライブラリ・mtls-agent・mtls-ca）は TLS 1.3 で `X25519MLKEM768` を優先して使う。通信を保存しておき後で解読する攻撃への備えになる。相手が対応していなければ従来の方式になる。設定 `key_exchange`（ライブラリは `KeyExchange`）で、従来の方式に落ちないよう耐量子の方式だけに限れる（`hybrid`、または CNSA 2.0 に合わせた `cnsa2`。[運用ガイド](operations.md#鍵交換を耐量子の方式に限るkey_exchange)）。`GODEBUG=tlsmlkem=0` で既定から外されていれば、起動時に警告する |
 | 使っている方式の棚卸し | `mtls-agent check` と管理画面の概要に、証明書の鍵の種類・署名方式を出す。Go のアプリは `mtls.ObserveConnState`・`mtls.ClientTrace`（`mtls.LogConnection`）で、握手を終えた接続ごとの TLS の版・鍵交換（耐量子か）・暗号スイート・相手の鍵の種類を記録できる。nginx・curl は OpenSSL 3.5 以降でハイブリッドになる（[運用ガイド](operations.md#使っている暗号の方式を確かめる)） |
-| 受け付ける方式を狭める | mtls-ca の `algorithms` で、発行する証明書の鍵の種類（`cert_keys`）と ACME のアカウント鍵の署名方式（`account_algorithms`）、連携先のルート CA の鍵の種類（`partner_root_keys`）を狭められる（既定は狭めない。設定では広げられない）。止める前に `mtls-ca inventory` で影響を受けるアカウント・証明書を一覧し、mtls-agent の `key_type`・`account_key_type` を先に移す（アカウント鍵を入れ替えると古いアカウントは無効化する。残ったものは `mtls-ca deactivate-account` で無効化する）（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)）。連携版の署名の方式は鍵で決まる: ルート CA の入れ替えの予告は連携先の古いルートの鍵で署名するので `partner_root_keys` で狭まり、トラストバンドルは自分の中間 CA の鍵で署名する（各サーバは自分のルート CA につながる中間 CA の署名だけを受け付ける） |
+| 受け付ける方式を狭める | mtls-ca の `algorithms` で、発行する証明書の鍵の種類（`cert_keys`）と ACME のアカウント鍵の署名方式（`account_algorithms`）、連携先のルート CA の鍵の種類（`partner_root_keys`）を狭められる（既定は狭めない。設定では広げられない）。止める前に `mtls-ca inventory` で影響を受けるアカウント・証明書を一覧し、mtls-agent の `key_type`・`account_key_type` を先に移す（アカウント鍵は ACME の keyChange で同じアカウントのまま替える。EAB も要らない。CA が古い方式をもう受け付けていなければ EAB で登録し直し、古いアカウントは無効化する。残ったものは `mtls-ca deactivate-account` で無効化する）（[運用ガイド](operations.md#受け付ける方式を狭めるalgorithms)）。連携版の署名の方式は鍵で決まる: ルート CA の入れ替えの予告は連携先の古いルートの鍵で署名するので `partner_root_keys` で狭まり、トラストバンドルは自分の中間 CA の鍵で署名する（各サーバは自分のルート CA につながる中間 CA の署名だけを受け付ける） |
 | 方式が破られたときの入れ替え | 別の方式のルート CA へ、通信を止めずに入れ替える手順（[運用ガイド](operations.md#暗号の方式が破られたとき)）。playground の `rotate-root.sh` で練習でき、2 台と管理者で約 2 分 |
 
 ### CNSA 2.0 との対応
@@ -126,6 +127,7 @@ NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価�
 | 耐量子の署名（ML-DSA）の残り: mtls-agent の ACME のアカウント鍵（`golang.org/x/crypto/acme` の対応待ち）、管理画面をブラウザで使えるようにする | [#19](https://github.com/nobumin/mtls_manager/issues/19) |
 | ライブラリでの失効の確認（中間 CA の鍵の HSM / KMS 対応は `intermediate_signer` で済み。ルート CA の鍵は、オフラインの端末のファイルのまま） | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 | Go どうしの接続を AES-256 に限る（CNSA 2.0） | Go が TLS 1.3 の暗号スイートの設定を持たないため、Go の対応を待つ（[CNSA 2.0 との対応](#cnsa-20-との対応)） |
+| 格子以外の耐量子の署名（SLH-DSA、FIPS 205。ハッシュに基づく）。ML-DSA と ML-KEM はどちらも格子に基づくので、格子への攻撃が進んだときの移り先になる | Go の標準ライブラリの対応を待つ（定期検査 `weekly.yml` の `test/upstream/` で、入った週に知らせる） |
 
 ## 実装上の判断
 

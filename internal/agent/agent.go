@@ -277,14 +277,13 @@ func (a *Agent) accountKey() (crypto.Signer, error) {
 
 // replaceAccountKey は account_key_type の鍵に入れ替える。手順:
 //  1. 新しい鍵を account_key.new に保存する（前回の失敗で残っていて、種類が合えばそれを使い直す。失敗のたびにアカウントが増えないように）
-//  2. EAB で CA に登録する（登録できるまで account_key は変えない）
-//  3. 古い鍵を account_key.old に退避してから、account_key を新しい鍵に置き換える
-//  4. 古い鍵で古いアカウントを無効化する（retireOldAccount。できなければ account_key.old を残して警告する）
+//  2. ACME の keyChange で、今のアカウントの鍵を新しい鍵に替える（rolloverAccountKey。アカウントはそのままで、EAB は要らない）。
+//     できなければ（CA が今の鍵の方式をもう受け付けていない等）、EAB で新しいアカウントを登録する。
+//     どちらも、済むまで account_key は変えない
+//  3. EAB で登録したときは、古い鍵を account_key.old に退避する（古いアカウントの無効化に使う）
+//  4. account_key を新しい鍵に置き換える
+//  5. 古い鍵で古いアカウントを無効化する（retireOldAccount。account_key.old があるときだけ。できなければ残して警告する）
 func (a *Agent) replaceAccountKey(ctx context.Context, current string, old crypto.Signer) (crypto.Signer, error) {
-	hmacKey, err := a.eabHMAC()
-	if err != nil {
-		return nil, err
-	}
 	pending := a.cfg.AccountKey + newKeySuffix
 	key, err := pki.LoadPrivateKey(pending)
 	if err != nil || pki.KeyTypeOf(key.Public()) != a.cfg.AccountKeyType {
@@ -299,13 +298,25 @@ func (a *Agent) replaceAccountKey(ctx context.Context, current string, old crypt
 			return nil, fmt.Errorf("account_key: %w", err)
 		}
 	}
-	c := &acme.Client{Key: key, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
-	_, err = c.Register(ctx, &acme.Account{ExternalAccountBinding: &acme.ExternalAccountBinding{KID: a.cfg.EAB.KID, Key: hmacKey}}, acme.AcceptTOS)
-	if err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
-		return nil, err
+	how := "keyChange"
+	retire, rerr := a.rolloverAccountKey(ctx, old, key)
+	if rerr != nil {
+		a.log.Info(i18n.T("keyChange でアカウント鍵を入れ替えられないので、EAB で登録し直す", "cannot change the account key with keyChange; registering again with EAB"), "err", rerr)
+		hmacKey, err := a.eabHMAC()
+		if err != nil {
+			return nil, fmt.Errorf(i18n.T("keyChange: %v、EAB: %w", "keyChange: %v, EAB: %w"), rerr, err)
+		}
+		c := a.newACMEClient(key)
+		_, err = c.Register(ctx, &acme.Account{ExternalAccountBinding: &acme.ExternalAccountBinding{KID: a.cfg.EAB.KID, Key: hmacKey}}, acme.AcceptTOS)
+		if err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+			return nil, fmt.Errorf(i18n.T("keyChange: %v、EAB: %w", "keyChange: %v, EAB: %w"), rerr, err)
+		}
+		retire, how = true, "eab"
 	}
-	if err := a.saveOldAccountKey(old); err != nil {
-		return nil, err
+	if retire {
+		if err := a.saveOldAccountKey(old); err != nil {
+			return nil, err
+		}
 	}
 	data, err := pki.MarshalPrivateKeyPEM(key)
 	if err != nil {
@@ -313,13 +324,30 @@ func (a *Agent) replaceAccountKey(ctx context.Context, current string, old crypt
 	}
 	if err := pki.WriteFileAtomic(a.cfg.AccountKey, data, 0o600); err != nil {
 		// account_key は古い鍵のまま。同じ鍵の .old を残すと「入れ替えが済んだ後の古い鍵」と区別できないので消す。
-		_ = os.Remove(a.cfg.AccountKey + oldKeySuffix)
+		// keyChange が済んでいれば CA では新しい鍵になっているが、account_key.new が残るので次の入れ替えで使われる。
+		if retire {
+			_ = os.Remove(a.cfg.AccountKey + oldKeySuffix)
+		}
 		return nil, fmt.Errorf("account_key: %w", err)
 	}
 	_ = os.Remove(pending)
-	a.log.Info(i18n.T("アカウント鍵を入れ替え、CA に登録し直した", "replaced the account key and registered again with the CA"),
-		"from", current, "to", a.cfg.AccountKeyType, "eab_kid", a.cfg.EAB.KID)
+	a.log.Info(i18n.T("アカウント鍵を入れ替えた", "replaced the account key"),
+		"from", current, "to", a.cfg.AccountKeyType, "method", how)
 	return key, nil
+}
+
+// rolloverAccountKey は、今の鍵（old）のアカウントの鍵を ACME の keyChange で新しい鍵（key）に替える。
+// 新しい鍵がすでにアカウントを持っていれば（前回、CA で入れ替えた後や EAB で登録した後に、account_key を書き換える前に止まった）、
+// keyChange はせずに retire=true を返す。古い鍵のアカウントが残っていれば retireOldAccount で無効化する（keyChange が済んでいれば、古い鍵のアカウントは無い）。
+func (a *Agent) rolloverAccountKey(ctx context.Context, old, key crypto.Signer) (retire bool, err error) {
+	if _, err := a.newACMEClient(key).GetReg(ctx, ""); err == nil {
+		return true, nil
+	}
+	return false, a.newACMEClient(old).AccountKeyRollover(ctx, key)
+}
+
+func (a *Agent) newACMEClient(key crypto.Signer) *acme.Client {
+	return &acme.Client{Key: key, DirectoryURL: a.cfg.CAURL, HTTPClient: a.http, UserAgent: "mtls-agent/" + version.Version}
 }
 
 // saveOldAccountKey は古い鍵を account_key.old に退避する。前の入れ替えの古い鍵（まだ無効化できていない別の鍵）が

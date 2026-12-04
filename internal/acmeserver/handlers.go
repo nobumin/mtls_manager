@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
+
 	"github.com/nobumin/mtls_manager/internal/config"
 	"github.com/nobumin/mtls_manager/internal/eab"
 	"github.com/nobumin/mtls_manager/internal/i18n"
@@ -159,6 +161,77 @@ func (s *Server) handleAccountOrders(r *http.Request, req *request) (*reply, *pr
 		urls = append(urls, s.url(pathOrder+id))
 	}
 	return &reply{status: http.StatusOK, body: map[string][]string{"orders": urls}}, nil
+}
+
+// handleKeyChange はアカウント鍵を入れ替える（RFC 8555 §7.3.5）。外側の JWS は今の鍵（kid）で、内側の JWS は新しい鍵（jwk）で署名する。
+// 新しい鍵の方式も algorithms.account_algorithms で判定する（狭めた後に、止めた方式の鍵へ入れ替えさせない）。
+// 今の鍵の方式を止めた後は、外側の JWS を受け付けないので入れ替えられない（EAB で登録し直す）。
+func (s *Server) handleKeyChange(_ *http.Request, req *request) (*reply, *problem) {
+	if req.postAsGet {
+		return nil, malformed("%s", i18n.T("keyChange には内側の JWS が必要", "keyChange requires an inner JWS"))
+	}
+	inner, err := jose.ParseSignedJSON(string(req.payload), s.accountAlgs)
+	if err != nil {
+		return nil, newProblem(http.StatusBadRequest, "badSignatureAlgorithm", i18n.T("内側の JWS を解釈できない: %v", "cannot parse the inner JWS: %v"), err)
+	}
+	if len(inner.Signatures) != 1 || !emptyHeader(inner.Signatures[0].Unprotected) {
+		return nil, malformed("%s", i18n.T("内側の JWS の形式が不正", "malformed inner JWS"))
+	}
+	h := inner.Signatures[0].Protected
+	if h.JSONWebKey == nil || h.KeyID != "" {
+		return nil, malformed("%s", i18n.T("内側の JWS には jwk ヘッダが必要（kid は使えない）", "the inner JWS requires a jwk header (kid is not allowed)"))
+	}
+	if u, _ := h.ExtraHeaders["url"].(string); u != s.url(pathKeyChange) {
+		return nil, malformed("%s", i18n.T("内側の JWS の url が外側と一致しない", "the url of the inner JWS does not match the outer one"))
+	}
+	newKey := h.JSONWebKey
+	if err := checkAccountKey(newKey); err != nil {
+		return nil, newProblem(http.StatusBadRequest, "badPublicKey", "%v", err)
+	}
+	payload, err := inner.Verify(newKey)
+	if err != nil {
+		return nil, malformed("%s", i18n.T("内側の JWS の署名の検証に失敗した", "inner JWS signature verification failed"))
+	}
+	var p struct {
+		Account string          `json:"account"`
+		OldKey  json.RawMessage `json:"oldKey"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, malformed("%s", i18n.T("keyChange の内容を解釈できない", "cannot parse the keyChange payload"))
+	}
+	if p.Account != s.url(pathAccount+req.account.ID) {
+		return nil, unauthorized("%s", i18n.T("keyChange の account が外側の kid と一致しない", "the keyChange account does not match the outer kid"))
+	}
+	var oldKey jose.JSONWebKey
+	if err := oldKey.UnmarshalJSON(p.OldKey); err != nil {
+		return nil, malformed("%s", i18n.T("keyChange の oldKey を解釈できない", "cannot parse oldKey in keyChange"))
+	}
+	if tp, err := thumbprint(&oldKey); err != nil || tp != req.account.Thumbprint {
+		return nil, unauthorized("%s", i18n.T("keyChange の oldKey がアカウントの今の鍵と一致しない", "oldKey in keyChange does not match the account's current key"))
+	}
+	newTP, err := thumbprint(newKey)
+	if err != nil {
+		return nil, newProblem(http.StatusBadRequest, "badPublicKey", "%s", i18n.T("新しいアカウント鍵を扱えない", "cannot use the new account key"))
+	}
+	jwkJSON, err := newKey.MarshalJSON()
+	if err != nil {
+		return nil, serverInternal("%s", i18n.T("アカウント鍵を保存できない", "cannot store the account key"))
+	}
+	acct, inUse, err := s.db.ChangeAccountKey(req.account.ID, req.account.Thumbprint, jwkJSON, newTP)
+	switch {
+	case errors.Is(err, store.ErrKeyInUse):
+		// 新しい鍵がすでにアカウントの鍵なら、409 とそのアカウントを返す（RFC 8555 §7.3.5）。
+		p := newProblem(http.StatusConflict, "malformed", "%s", i18n.T("新しい鍵はすでにアカウントの鍵になっている", "the new key is already used by an account"))
+		p.location = s.url(pathAccount + inUse)
+		return nil, p
+	case errors.Is(err, store.ErrKeyChanged):
+		return nil, unauthorized("%s", i18n.T("アカウントの鍵がすでに変わっている", "the account key has already changed"))
+	case err != nil:
+		return nil, serverInternal("%s", i18n.T("アカウント鍵を入れ替えられない", "cannot change the account key"))
+	}
+	s.log.Info(i18n.T("アカウント鍵を入れ替えた（keyChange）", "changed the account key (keyChange)"),
+		"account", acct.ID, "from", pki.AccountAlgorithmOf(oldKey.Key), "to", pki.AccountAlgorithmOf(newKey.Key))
+	return &reply{status: http.StatusOK, body: s.accountView(acct), location: s.url(pathAccount + acct.ID)}, nil
 }
 
 // eabFor はアカウントに結び付いた EAB 鍵を返す。鍵ファイルから削除されていれば拒否する（ホストの失効）。

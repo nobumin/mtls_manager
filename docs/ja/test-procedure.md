@@ -364,7 +364,7 @@ AG-14〜AG-17 は続けて行ってください（その間、web1・app1 は P-
 | --- | --- | --- | --- |
 | AG-13 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -account-algorithms ES384` → `sudo systemctl start mtls-ca` | `受け付ける方式: cert_keys=（狭めない） account_algorithms=ES384`。web1・app1・app2 のアカウントが `KEY` `ecdsa-p256`・`ALG` `ES256`・`STATUS` `拒否される`、証明書はすべて `OK`。最後の行が `影響: アカウント 3 / 3 件 …、証明書 0 / …`（証明書の数は、それまでの更新の回数で変わる） | |
 | AG-14 | `/etc/mtls-ca/config.yaml` の末尾に `algorithms: {account_algorithms: ["ES384"]}` を足して `sudo systemctl restart mtls-ca` → `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` | 起動のログに `account_algorithms=[ES384]`。`renew` は `badSignatureAlgorithm` で失敗し、終了コード 1 | |
-| AG-15 | `/etc/mtls-agent-app2/config.yaml` に `account_key_type: "ecdsa-p384"` を足して `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | 「アカウント鍵を入れ替え、CA に登録し直した from=ecdsa-p256 to=ecdsa-p384」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p384（ACME の署名 ES384）`。CA が ES256 をもう受け付けないので「古いアカウントを無効化できない」の警告が出て、`/var/lib/mtls-agent-app2/account.key.old` が残る | |
+| AG-15 | `/etc/mtls-agent-app2/config.yaml` に `account_key_type: "ecdsa-p384"` を足して `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` | 「keyChange でアカウント鍵を入れ替えられないので、EAB で登録し直す」→「アカウント鍵を入れ替えた from=ecdsa-p256 to=ecdsa-p384 method=eab」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p384（ACME の署名 ES384）`。CA が ES256 をもう受け付けないので「古いアカウントを無効化できない」の警告が出て、`/var/lib/mtls-agent-app2/account.key.old` が残る | |
 | AG-16 | `sudo systemctl stop mtls-ca` → `sudo -u mtls-ca mtls-ca inventory -config /etc/mtls-ca/config.yaml -affected` で app2 の古いアカウント（`ALG` `ES256`）の `ACCOUNT` を確かめる → `sudo -u mtls-ca mtls-ca deactivate-account -config /etc/mtls-ca/config.yaml -id <その値>` → もう一度 `inventory -affected` → `sudo systemctl start mtls-ca` → `sudo rm /var/lib/mtls-agent-app2/account.key.old` | 「アカウント … を無効化した」。2 回目の `inventory` に app2 の古いアカウントが出ない（web1・app1 のアカウントは残る） | |
 | AG-17 | `/etc/mtls-ca/config.yaml` から `algorithms` の行を消して `sudo systemctl restart mtls-ca` → `sudo systemctl reload mtls-agent@web1` → `journalctl -u mtls-agent@web1 -n 3 --no-pager` | web1 は「証明書を更新した」（狭めるのをやめると元に戻る） | |
 
@@ -396,6 +396,15 @@ sudo chown root:mtls-ca /etc/mtls-ca/test/*.yaml; sudo chmod 0640 /etc/mtls-ca/t
 sudo rm -rf /etc/mtls-ca/test
 sudo systemctl start mtls-ca && systemctl is-active mtls-ca     # active
 ```
+
+### アカウント鍵を keyChange で入れ替える（AG-20）
+
+CA が今の鍵の方式を受け付けていれば、mtls-agent は ACME の keyChange で、同じアカウントのまま鍵だけを替えます（EAB の HMAC 鍵は使いません）。
+app2 のアカウント鍵（AG-15 で P-384 にしたもの）を P-256 に替えて確かめます。
+
+| ID | 手順 | 期待結果 | 結果 |
+| --- | --- | --- | --- |
+| AG-20 | `/etc/mtls-agent-app2/config.yaml` の `account_key_type` を `"ecdsa-p256"` にして `sudo mtls-agent renew -config /etc/mtls-agent-app2/config.yaml -force; echo $?` → `sudo mtls-agent check -config /etc/mtls-agent-app2/config.yaml` → `sudo ls /var/lib/mtls-agent-app2/` | 「アカウント鍵を入れ替えた from=ecdsa-p384 to=ecdsa-p256 method=keyChange」→「証明書を更新した」、終了コード 0。`check` に `アカウント鍵: ecdsa-p256（ACME の署名 ES256）`。`account.key.new`・`account.key.old` が無い（古いアカウントは残らないので、無効化は要らない） | |
 
 ## 4. アプリへの組み込み
 
@@ -485,7 +494,7 @@ Go のサーバの例を動かした端末は Ctrl+C で止めます。
 | 区分 | 項目 | 合格 | 不合格 | 備考 |
 | --- | --- | --- | --- | --- |
 | 2. CA サーバ | CA-01〜CA-12 | | | |
-| 3. mtls-agent | AG-01〜AG-19 | | | |
+| 3. mtls-agent | AG-01〜AG-20 | | | |
 | 4. アプリへの組み込み | AP-01〜AP-12 | | | |
 | 5. 失効と EAB 鍵の取り消し | RV-01〜RV-07 | | | |
 

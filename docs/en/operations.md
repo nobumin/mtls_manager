@@ -460,11 +460,14 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
    Accounts with `VALID_CERTS` 0 are most likely unused old accounts.
 2. **Move the affected servers' mtls-agent first.**
    - Certificate keys: set `key_type` to a remaining algorithm and run `sudo systemctl reload mtls-agent` (it switches at the next renewal; run `mtls-agent renew -force` to switch now).
-   - Account keys: set `account_key_type` to `ecdsa-p384` and run `sudo systemctl reload mtls-agent`. The next connection to the CA registers a new key again with EAB and replaces `account_key`.
-     **This needs the EAB HMAC key (`eab.hmac_file` or the environment variable) for that time** (without it, the current key is kept and a warning is logged). If the EAB key was revoked, issue a new one.
-     After the replacement, the old account is deactivated with the old key (this is why the replacement is done while the CA still accepts the old algorithm).
-     If it cannot be deactivated, the old key is kept next to `account_key` as `.old` and a warning is logged (it is tried again at the next connection to the CA).
-   - For ACME clients other than mtls-agent (lego, certbot, etc.), change the key type in their own configuration and register again.
+   - Account keys: set `account_key_type` to `ecdsa-p384` and run `sudo systemctl reload mtls-agent`. At the next connection to the CA, ACME keyChange **switches only the key of the same account** and replaces `account_key` (the log shows `method=keyChange`).
+     No EAB HMAC key is needed, the account ID does not change, and no old account is left behind.
+     keyChange is signed with the current key, so **do it while the CA still accepts the old algorithm** (this is why it comes before narrowing in step 4).
+     If keyChange is not possible (for example, the CA no longer accepts the old algorithm), the new key is registered again with EAB (the log shows `method=eab`).
+     In that case **the EAB HMAC key (`eab.hmac_file` or the environment variable) is needed for that time** (without it, the current key is kept and a warning is logged; if the EAB key was revoked, issue a new one),
+     and after the replacement the old account is deactivated with the old key. If it cannot be deactivated, the old key is kept next to `account_key` as `.old` and a warning is logged (it is tried again at the next connection to the CA).
+   - For ACME clients other than mtls-agent (lego, certbot, etc.), change the key type in their own configuration and switch with keyChange (if the client supports it) or by registering again.
+     mtls-ca checks the new key's algorithm against `algorithms.account_algorithms` too, so a client that supports ML-DSA can switch an ECDSA account's key to ML-DSA.
    - Partners' root CAs: ask the partner to rotate its root CA ([Follow a partner's root CA rotation](#7-follow-a-partners-root-ca-rotation)). Import the announcement, approve the next root and retire the old root.
 3. **Confirm that every server has switched.** Check the `Account key:` line (and the certificate key type) of `mtls-agent check` on each server.
    Then repeat step 1 and **confirm the impact is 0** (deactivated accounts are not listed).
@@ -476,7 +479,7 @@ Stopping the wrong algorithm leaves many servers unable to renew, and communicat
    sudo systemctl start mtls-ca
    ```
 
-   Remove the key of the deactivated old account (`.old` next to `account_key`) on that server (mtls-agent removes it itself while the CA still accepts the old algorithm).
+   Remove the key of the deactivated old account (`.old` next to `account_key`, created only when re-registered with EAB) on that server (mtls-agent removes it itself while the CA still accepts the old algorithm).
 4. **Set `algorithms` on mtls-ca and restart it** (the startup log shows `cert_keys`, `account_algorithms` and `partner_root_keys`). If something goes wrong, revert the setting and restart.
 
 If you narrow without deactivating the old accounts, the old keys become usable again when the setting is reverted. Clean them up in step 3 before narrowing.

@@ -217,6 +217,41 @@ func (d *DB) AccountByThumbprint(tp string) (*Account, error) {
 	return out, err
 }
 
+// ErrKeyInUse は、新しいアカウント鍵がすでに別のアカウント（または同じアカウント）の鍵であることを表す。
+var ErrKeyInUse = i18n.Error("その鍵はすでにアカウントの鍵になっている", "the key is already used by an account")
+
+// ErrKeyChanged は、アカウントの鍵が呼び出し側の知っている鍵からすでに変わっていることを表す。
+var ErrKeyChanged = i18n.Error("アカウントの鍵がすでに変わっている", "the account key has already changed")
+
+// ChangeAccountKey はアカウントの鍵を入れ替える（ACME の keyChange）。今の鍵の thumbprint が oldThumbprint で、
+// 状態が valid のときだけ入れ替える。新しい鍵がすでにアカウントの鍵なら、そのアカウントの ID と ErrKeyInUse を返す。
+func (d *DB) ChangeAccountKey(id, oldThumbprint string, newJWK json.RawMessage, newThumbprint string) (acct *Account, inUse string, err error) {
+	err = d.bolt.Update(func(tx *bolt.Tx) error {
+		thumbs := tx.Bucket(bucketThumbs)
+		if other := thumbs.Get([]byte(newThumbprint)); other != nil {
+			inUse = string(other)
+			return ErrKeyInUse
+		}
+		a, err := get[Account](tx, bucketAccounts, id)
+		if err != nil {
+			return err
+		}
+		if a.Thumbprint != oldThumbprint || a.Status != StatusValid {
+			return ErrKeyChanged
+		}
+		if err := thumbs.Delete([]byte(a.Thumbprint)); err != nil {
+			return err
+		}
+		a.JWK, a.Thumbprint = newJWK, newThumbprint
+		if err := put(tx, bucketAccounts, a.ID, a); err != nil {
+			return err
+		}
+		acct = a
+		return thumbs.Put([]byte(newThumbprint), []byte(a.ID))
+	})
+	return acct, inUse, err
+}
+
 // UpdateAccount はアカウントを更新する。
 func (d *DB) UpdateAccount(id string, fn func(*Account) error) (*Account, error) {
 	return update(d, bucketAccounts, id, fn)
