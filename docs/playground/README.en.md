@@ -5,6 +5,11 @@
 With nothing but Docker, try **mTLS between two servers on a private network**, from installation to removal.
 mtls_manager issues, distributes and renews the certificates automatically, and you can watch it happen in the admin UI.
 
+> **Recommended: actually try switching cryptographic algorithms.** One of mtls_manager's pillars is being able to switch quickly to a different
+> algorithm without stopping communication when one is broken (**crypto agility**). After the setup and the check,
+> [5. Switch algorithms](#5-switch-algorithms-recommended) lets you drill replacing the root CA and the account keys with the same procedure as in production.
+> We recommend going through the procedure and seeing how long it takes once, so that you do not panic when it matters.
+
 ```
                     Docker private network (playground.internal)
   ┌────────────────────────────────────────────────────────────────────────────┐
@@ -60,7 +65,35 @@ Run the following in this directory (`docs/playground/`), in order.
 | [2. Set up](#2-set-up) | `./setup.sh` | Create the CA and give each server a certificate |
 | [3. Check](#3-check-that-it-works) | `./check.sh` | Check mTLS between server-a and server-b |
 | [4. Admin UI](#4-open-the-admin-ui) | Browser | See the issued certificates, EAB keys and logs |
-| [6. Clean up](#6-clean-up) | `docker compose down -v --rmi local` | Remove everything |
+| [5. Switch algorithms (recommended)](#5-switch-algorithms-recommended) | `./rotate-root.sh`<br>`./rotate-account-key.sh` | Replace the root CA and the account keys with different algorithms (without stopping communication) |
+| [7. Clean up](#7-clean-up) | `docker compose down -v --rmi local` | Remove everything |
+
+## What the playground can and cannot do
+
+**What you can try**
+
+| What you can try | Steps |
+| --- | --- |
+| Deploying mTLS (creating the CA; issuing, distributing and automatically renewing certificates) | [1.](#1-start)–[3.](#3-check-that-it-works) |
+| Only allowed peers can connect (peers that are not allowed are refused, even with a valid certificate from the same CA) | [3.](#3-check-that-it-works) |
+| Post-quantum hybrid key exchange (`X25519MLKEM768`) and per-connection algorithm records | [3.](#3-check-that-it-works) |
+| The admin UI (certificates, EAB keys and logs; revoking) | [4.](#4-open-the-admin-ui) |
+| Replacing the root CA, the intermediate CA and every server's key with a different algorithm (RSA ⇔ ECDSA) without stopping communication | [5-1.](#5-1-rotate-the-root-ca) |
+| Replacing ACME account keys (keyChange) and narrowing the algorithms the CA accepts (inventory, re-registering with EAB after the wrong order, deactivating the old account) | [5-2.](#5-2-replace-the-account-keys-and-narrow-the-accepted-algorithms) |
+| Taking inventory of the algorithms in use (`mtls-agent check`, `mtls-ca inventory`, the admin UI overview) | [5.](#5-switch-algorithms-recommended) |
+| Renewing certificates, restarts, revoking a server | [6.](#6-try-a-little-more) |
+
+**What you cannot try**
+
+| What you cannot try | Why |
+| --- | --- |
+| Rotating to the post-quantum signature ML-DSA (`./rotate-root.sh ml-dsa-87`) | Go 1.27 omits ML-DSA from the TLS `signature_algorithms_cert` extension (the certificate signature algorithms it accepts; [go.dev/issue/82536](https://go.dev/issue/82536)). As a result, certificates signed by an ML-DSA CA do not work between Go (server-a, mtls-ca) and OpenSSL 3.5 (nginx and curl on server-b), in either direction (Go to Go and OpenSSL to OpenSSL work). `rotate-root.sh` stops before it starts, so that communication does not stop halfway. It runs once the playground is built with a Go version that supports it |
+| Using the admin UI with ML-DSA certificates | Current browsers do not support ML-DSA certificates |
+| Using ML-DSA for mtls-agent's account key | The ACME client (`golang.org/x/crypto/acme`) does not support it ([#19](https://github.com/nobumin/mtls_manager/issues/19); the weekly check watches for support) |
+| Keeping the intermediate CA key in an external signing process (HSM / KMS) (`intermediate_signer`) | The image does not include the sample signing process (`examples/extsigner`) |
+| Federation (trust between separate mtls-manager instances) | There is only one CA |
+| The weekly check (watching for support in dependencies and Go) | It runs only on GitHub Actions |
+| A production layout (an offline root CA, running as non-root users, separating the application from mtls-agent) | Left out to keep the playground short (see [Getting started](../en/getting-started.md)) |
 
 ## 1. Start
 
@@ -163,8 +196,8 @@ docker compose exec server-b curl --cacert /etc/mtls-agent/tls/ca.pem --cert /et
 Remove the certificate (`--cert` / `--key`) to see both refuse the connection.
 
 server-a (the Go application) logs the algorithms used by every connection whose handshake completed (`mtls.ObserveConnState` and `mtls.LogConnection`).
-server-b's curl uses OpenSSL 3.0 from Debian 12, so the key exchange shows as classical (`key_exchange=X25519 post_quantum_key_exchange=false`).
-Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` ([operations guide](../en/operations.md#checking-the-algorithms-in-use)).
+server-b's curl uses OpenSSL 3.5 from Debian 13, so the key exchange shows as the post-quantum hybrid (`key_exchange` is `X25519MLKEM768` and `hybrid_key_exchange` is `true`).
+With a peer on OpenSSL 3.4 or earlier, it falls back to classical key exchange (`X25519`) ([operations guide](../en/operations.md#checking-the-algorithms-in-use)).
 
 ```bash
 docker compose logs server-a | grep category=tls
@@ -224,7 +257,78 @@ The admin UI follows `MTLS_LANG` too. You can also open it with curl, without a 
 curl --cacert out/root.crt --cert out/admin.crt --key out/admin.key https://ca.playground.internal:9443/
 ```
 
-## 5. Try a little more
+## 5. Switch algorithms (recommended)
+
+Prepare for cryptographic algorithms on the assumption that they will be broken some day (by quantum computers or by implementation flaws).
+mtls_manager lets you replace the keys of the root CA, the intermediate CA and every server's certificate, as well as the ACME account keys,
+with different algorithms **without stopping communication**. Reading the procedure for the first time when production needs it is too late,
+so we recommend drilling it end to end here once. Both scripts run `./check.sh` after every stage to confirm that server-a ⇔ server-b never stops.
+
+| Drill | Script | Scenario | Time |
+| --- | --- | --- | --- |
+| [5-1. Rotate the root CA](#5-1-rotate-the-root-ca) | `./rotate-root.sh` | The certificate signature algorithm is broken | About 2 minutes |
+| [5-2. Replace the account keys and narrow the accepted algorithms](#5-2-replace-the-account-keys-and-narrow-the-accepted-algorithms) | `./rotate-account-key.sh` | Retire an algorithm that has become weak (here, ECDSA P-256 account keys) | About 1 minute |
+
+You can check the algorithms in use at any time with the following command (the admin UI overview shows them too):
+
+```bash
+docker compose exec server-a mtls-agent check -config /etc/mtls-agent/config.yaml
+```
+
+Under `Algorithms:` you see the key type and signature of each certificate (leaf, intermediate CA, root CA), and the `Account key:` line shows the ACME account key type.
+
+### 5-1. Rotate the root CA
+
+You can drill replacing the root CA with a different algorithm, as if the current one were broken ([operations guide](../en/operations.md#when-an-algorithm-is-broken)).
+
+```bash
+./rotate-root.sh              # ECDSA → RSA (root rsa-4096; intermediate, servers and administrator rsa-3072)
+./rotate-root.sh ecdsa-p384   # rotate again back to ECDSA (root ecdsa-p384; intermediate, servers and administrator ecdsa-p256)
+```
+
+| Stage | What it does | Time since start (example) |
+| --- | --- | --- |
+| 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
+| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (change `ca_root` and send SIGHUP to mtls-agent; mtls-agent renews and writes both roots into `ca.pem`, and the Go application reloads them within 30 seconds) | 38 seconds |
+| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away with a key of the new algorithm (the admin UI accepts only certificates from the new hierarchy) | 42 seconds |
+| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now with SIGHUP | 76 seconds |
+| 5/5 | Remove the old root CA (change `ca_root` and send SIGHUP) | 113 seconds |
+
+server-a and server-b are never restarted (SIGHUP is the same as `systemctl reload mtls-agent`). Most of the time is waiting for the Go application to reload its certificate and root CA files (30 seconds each time).
+At the end, `mtls-agent check` shows that the key type and signature of the certificates of server-a and the administrator use the new algorithm.
+
+> If you go to stage 3/5 without sending SIGHUP in stage 2/5 (only replacing the `ca_root` file), `ca.pem` still holds only the old root, so peers that received certificates from the new root are rejected and communication stops.
+> The root CA changes, so to open the admin UI, import the new `out/root.crt` and `out/admin.p12` into your browser again.
+
+> **About the post-quantum signature (ML-DSA):** with the current playground (built with Go 1.27), `./rotate-root.sh ml-dsa-87` stops before it starts.
+> Go 1.27 omits ML-DSA from the TLS `signature_algorithms_cert` extension, so certificates signed by an ML-DSA CA do not work between Go (server-a, mtls-ca)
+> and OpenSSL (nginx and curl on server-b), and server-b ⇔ server-a would stop at 4/5 ([what you cannot try](#what-the-playground-can-and-cannot-do)).
+> The same happens in production when you move to ML-DSA with a mix of Go and OpenSSL. Check the combinations of peers before you move
+> ([operations guide](../en/operations.md#moving-to-post-quantum-signatures-ml-dsa)).
+
+### 5-2. Replace the account keys and narrow the accepted algorithms
+
+Replace the ACME account keys (the keys mtls-agent signs its requests to the CA with) from ECDSA P-256 (ES256) with P-384 (ES384), and stop the CA from accepting ES256
+([operations guide](../en/operations.md#narrowing-accepted-algorithms-algorithms)). After the setup you can run it before or after 5-1 (once).
+
+```bash
+./rotate-account-key.sh
+```
+
+| Stage | What it does | What you experience |
+| --- | --- | --- |
+| 1/5 | Show each mtls-agent's account key, stop the CA and run `mtls-ca inventory -account-algorithms ES384 -affected` | You check the impact (three accounts rejected) before narrowing. Communication between the servers continues while the CA is stopped |
+| 2/5 | Set `account_key_type` to `ecdsa-p384` on server-a and server-b and send SIGHUP | ACME keyChange replaces **only the key, keeping the same account** (`method=keyChange` in the log). server-b removes its EAB HMAC key first, which shows that keyChange needs no EAB |
+| 3/5 | Add `algorithms.account_algorithms: ["ES384"]` to the CA configuration and restart it | server-a and server-b, already replaced, keep renewing their certificates |
+| 4/5 | For the administrator, show what happens when you **narrow before replacing, on purpose** | With the current key (ES256) every request is refused with `badSignatureAlgorithm`. keyChange is also signed with the current key, so it fails too, and the agent registers again with EAB (`method=eab`). The old account cannot be deactivated and remains; the old key is saved as `.old` |
+| 5/5 | Take the inventory again, deactivate the remaining old account with `mtls-ca deactivate-account` and remove `.old` | You see that the wrong order needs cleaning up, and how. The final inventory shows nothing rejected |
+
+**Replace before narrowing** (2/5 → 3/5) is the right order. The other way round, as in 4/5, you need the EAB HMAC key at hand (if you removed it, you cannot register again), and you have to clean up the old account.
+
+> To undo the narrowing, run `docker compose exec mtls-manager sed -i '/^algorithms:/,+1d' /etc/mtls-ca/config.yaml`, then `docker compose restart mtls-manager`.
+> The administrator certificate is re-obtained, so to open the admin UI, import the new `out/admin.p12` into your browser again (the root CA does not change).
+
+## 6. Try a little more
 
 ### Certificate renewal
 
@@ -271,34 +375,9 @@ Revoke server-b's key under "EAB keys" in the admin UI, and server-b can no long
 You can also revoke a certificate under "Issued certificates".
 
 > mtls_manager limits exposure with short certificate lifetimes. Even a revoked certificate is accepted by the Go application and nginx until it
-> expires ([operations guide](../en/operations.md#revoking-a-certificate)). After revoking, start over from 6. Clean up to try again.
+> expires ([operations guide](../en/operations.md#revoking-a-certificate)). After revoking, start over from 7. Clean up to try again.
 
-### Drilling a root CA rotation
-
-You can drill replacing the root CA with a different algorithm, as if the current one were broken ([operations guide](../en/operations.md#when-an-algorithm-is-broken)).
-After each stage, `./check.sh` runs to confirm that communication never stops.
-
-```bash
-./rotate-root.sh              # ECDSA → RSA (root rsa-4096; intermediate, servers and administrator rsa-3072)
-./rotate-root.sh ecdsa-p384   # rotate again back to ECDSA (root ecdsa-p384; intermediate, servers and administrator ecdsa-p256)
-```
-
-| Stage | What it does | Time since start (example) |
-| --- | --- | --- |
-| 1/5 | Create a new root CA and intermediate CA with a different algorithm | 1 second |
-| 2/5 | Add the new root CA alongside the old one on every server and for the administrator (change `ca_root` and send SIGHUP to mtls-agent; mtls-agent renews and writes both roots into `ca.pem`, and the Go application reloads them within 30 seconds) | 38 seconds |
-| 3/5 | Switch the CA to the new intermediate CA and re-obtain the administrator certificate right away with a key of the new algorithm (the admin UI accepts only certificates from the new hierarchy) | 42 seconds |
-| 4/5 | Change every server's key type (`key_type`) to a different algorithm too, and renew now with SIGHUP | 76 seconds |
-| 5/5 | Remove the old root CA (change `ca_root` and send SIGHUP) | 113 seconds |
-
-server-a and server-b are never restarted (SIGHUP is the same as `systemctl reload mtls-agent`). Most of the time is waiting for the Go application to reload its certificate and root CA files (30 seconds each time).
-At the end, `mtls-agent check` shows that the key type and signature of the certificates of server-a and the administrator use the new algorithm.
-
-> If you go to stage 3/5 without sending SIGHUP in stage 2/5 (only replacing the `ca_root` file), `ca.pem` still holds only the old root, so peers that received certificates from the new root are rejected and communication stops.
-> The root CA changes, so to open the admin UI, import the new `out/root.crt` and `out/admin.p12` into your browser again.
-
-
-## 6. Clean up
+## 7. Clean up
 
 Remove the containers, the volumes (CA, keys, certificates) and the images that were built:
 
@@ -334,5 +413,7 @@ To try again, start over from [1. Start](#1-start).
 | You could open the admin UI yesterday but not today (certificate error) | The administrator's certificate expires in 24 hours. Run `./renew-admin.sh` and import the new `out/admin.p12` ([5.](#renewing-the-administrators-certificate-it-expires-in-24-hours)) |
 | The browser cannot find `ca.playground.internal` | Check the hosts entry from 4-1 |
 | After rebuilding the environment you cannot get into the admin UI (certificate error) | Rebuilding creates a new root CA. Remove the old administrator's certificate and root CA from your browser / OS, and import the new `out/admin.p12` and `out/root.crt` |
-| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh rotate-root.sh` |
+| `./setup.sh` fails with `Permission denied` | Run `chmod +x setup.sh check.sh renew-admin.sh rotate-root.sh rotate-account-key.sh` |
+| `./rotate-root.sh ml-dsa-87` stops with `Rotating to ML-DSA cannot be completed in this playground yet` | A Go 1.27 limitation ([what you cannot try](#what-the-playground-can-and-cannot-do)). It stopped without changing anything, so you can carry on |
+| `./rotate-account-key.sh` stops with `the CA's accepted algorithms are already narrowed` | It runs only once. To start over, run `docker compose down -v`, then `docker compose up -d --build` and `./setup.sh` (to undo only the narrowing, see the end of [5-2](#5-2-replace-the-account-keys-and-narrow-the-accepted-algorithms)) |
 | Messages are in Japanese | Run `export MTLS_LANG=en` in the shell you use. If the containers are already running, run `docker compose up -d` again so they pick it up |
