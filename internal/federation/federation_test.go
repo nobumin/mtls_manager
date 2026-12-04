@@ -131,7 +131,12 @@ func TestApprovalWorkflow(t *testing.T) {
 	if err := f.Approve("b-corp", fp, federation.ByCLI("alice"), own, now); err == nil {
 		t.Error("申請者と同じ管理者が承認できた")
 	}
-	if err := f.Approve("b-corp", "00"+fp[2:], federation.ByCLI("bob"), own, now); err == nil {
+	// 違う指紋は先頭の 1 バイトを変えて作る（"00" に決め打ちすると、本物が "00" で始まるとき〔256 回に 1 回〕同じ指紋になる）。
+	wrong := "00" + fp[2:]
+	if strings.HasPrefix(fp, "00") {
+		wrong = "FF" + fp[2:]
+	}
+	if err := f.Approve("b-corp", wrong, federation.ByCLI("bob"), own, now); err == nil {
 		t.Error("違う指紋で承認できた")
 	}
 	if err := f.Approve("b-corp", fp, federation.ByCLI("bob"), own, now); err != nil {
