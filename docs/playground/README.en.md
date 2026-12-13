@@ -88,7 +88,7 @@ Run the following in this directory (`docs/playground/`), in order.
 | What you cannot try | Why |
 | --- | --- |
 | Rotating to the post-quantum signature ML-DSA (`./rotate-root.sh ml-dsa-87`) | Go 1.27 omits ML-DSA from the TLS `signature_algorithms_cert` extension (the certificate signature algorithms it accepts; [go.dev/issue/82536](https://go.dev/issue/82536)). As a result, certificates signed by an ML-DSA CA do not work between Go (server-a, mtls-ca) and OpenSSL 3.5 (nginx and curl on server-b), in either direction (Go to Go and OpenSSL to OpenSSL work). `rotate-root.sh` stops before it starts, so that communication does not stop halfway. Once Go supports it, this check will be removed so that it can run ([#37](https://github.com/nobumin/mtls_manager/issues/37); the weekly check watches for it) |
-| Using the admin UI with ML-DSA certificates | Current browsers do not support ML-DSA certificates |
+| Using the admin UI with ML-DSA certificates | Rotating to ML-DSA (above) is not possible yet. Even once it is, using the admin UI from a browser needs a browser that supports ML-DSA, such as Chrome 158, and an ECDSA administrator key (browser key stores cannot import ML-DSA keys; see "[Moving to post-quantum signatures (ML-DSA)](../en/operations.md#moving-to-post-quantum-signatures-ml-dsa)" in the operations guide) |
 | Using ML-DSA for mtls-agent's account key | The ACME client (`golang.org/x/crypto/acme`) does not support it ([#37](https://github.com/nobumin/mtls_manager/issues/37); the weekly check watches for support) |
 | Keeping the intermediate CA key in an external signing process (HSM / KMS) (`intermediate_signer`) | The image does not include the sample signing process (`examples/extsigner`) |
 | Federation (trust between separate mtls-manager instances) | There is only one CA |
@@ -305,6 +305,8 @@ At the end, `mtls-agent check` shows that the key type and signature of the cert
 > and OpenSSL (nginx and curl on server-b), and server-b ⇔ server-a would stop at 4/5 ([what you cannot try](#what-the-playground-can-and-cannot-do)).
 > The same happens in production when you move to ML-DSA with a mix of Go and OpenSSL. Check the combinations of peers before you move
 > ([operations guide](../en/operations.md#moving-to-post-quantum-signatures-ml-dsa)).
+> Even once Go supports it and the rotation works, an ML-DSA root CA (`out/root.crt`) cannot be added through "Manage certificates" in Chrome on Linux as in
+> [4-2](#4-2-import-the-administrators-certificate-and-the-root-ca-into-your-browser) (the NSS that Chrome uses does not support it). Give it through the Chrome policy `CACertificates`, or skip importing `out/root.crt` and proceed from the browser's warning page.
 
 ### 5-2. Replace the account keys and narrow the accepted algorithms
 

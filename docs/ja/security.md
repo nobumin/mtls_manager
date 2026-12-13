@@ -98,7 +98,7 @@ mtls_manager の設定で CNSA 2.0 の各要件にどこまで合わせられる
 
 CNSA 2.0 に寄せる構成は、ルート CA・中間 CA・末端をすべて `ml-dsa-87` にし、mtls-ca と全サーバの mtls-agent・アプリで `key_exchange`（`KeyExchange`）を `cnsa2` にすることです。このとき、次の制約があります。
 
-- **ブラウザ**: 管理画面は、今のブラウザでは開けない（ML-DSA の証明書と ML-KEM-1024 の鍵交換に対応していないため）。
+- **ブラウザ**: 管理画面は、今のブラウザでは開けない（ML-KEM-1024 の鍵交換に対応していないため）。ML-DSA の証明書だけなら、Chrome 158 で開けることを確かめた（管理者の鍵が ECDSA の場合。[運用ガイドの互換性の表](operations.md#耐量子の署名ml-dsaへ移る)）。
 - **連携版**: 使える。全サーバの mtls-agent と連携先の mtls-ca を、この版以降にしておく（古い版は ML-DSA の署名を読めない）。
 - **OpenSSL の相手**: nginx・curl は OpenSSL 3.5 以降が必要で、グループの指定も要る（`ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`、`curl --curves SecP384r1MLKEM1024`）。さらに、Go 1.27 の間は、Go と OpenSSL の間で ML-DSA の証明書が通じない（[まだできないこと](#まだできないこと今後の予定)）。
 
@@ -124,7 +124,7 @@ NSA の勧告は、暗号に依存するものの棚卸し、リスクの評価�
 | 項目 | 予定 |
 | --- | --- |
 | `ca_root` を各サーバへ署名付きで配る（ルート CA の入れ替えの手作業を減らす） | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
-| 耐量子の署名（ML-DSA）の残り: mtls-agent の ACME のアカウント鍵（`golang.org/x/crypto/acme` の対応待ち）、管理画面をブラウザで使えるようにする | [#37](https://github.com/nobumin/mtls_manager/issues/37) |
+| 耐量子の署名（ML-DSA）の残り: mtls-agent の ACME のアカウント鍵（`golang.org/x/crypto/acme` の対応待ち）、管理者の鍵を ML-DSA にしたままブラウザで管理画面を使う（ブラウザの鍵の保管場所が ML-DSA の鍵を取り込めない） | [#37](https://github.com/nobumin/mtls_manager/issues/37) |
 | ライブラリでの失効の確認（中間 CA の鍵の HSM / KMS 対応は `intermediate_signer` で済み。ルート CA の鍵は、オフラインの端末のファイルのまま） | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 | Go どうしの接続を AES-256 に限る（CNSA 2.0） | Go が TLS 1.3 の暗号スイートの設定を持たないため、Go の対応を待つ（[CNSA 2.0 との対応](#cnsa-20-との対応)） |
 | ML-DSA の証明書を Go と OpenSSL（nginx・curl）の間で使う。Go 1.27 は TLS の `signature_algorithms_cert` から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)） | Go の対応を待つ（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査 `weekly.yml` の `test/upstream/` で、戻った週に知らせる。[運用ガイド](operations.md#移る前に確かめること)） |
