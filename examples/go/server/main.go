@@ -38,7 +38,7 @@ func main() {
 			fmt.Fprintf(w, "hello, %v\n", mtls.PeerNames(r.TLS))
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
-		// 握手を終えた接続ごとに、TLS の版・鍵交換の方式・相手の鍵の種類を記録する（耐量子のハイブリッド鍵交換を使っているかの確認）。
+		// ハンドシェイクを終えた接続ごとに、TLS の版・鍵交換の方式・相手の鍵の種類を記録する（耐量子のハイブリッド鍵交換を使っているかの確認）。
 		ConnState: mtls.ObserveConnState(mtls.LogConnection(nil)),
 	}
 	log.Printf("listening on %s", *addr)

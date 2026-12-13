@@ -191,7 +191,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 | 相手・機能 | ML-DSA の証明書 |
 | --- | --- |
 | Go のアプリ（`mtls` ライブラリ）・mtls-agent・mtls-ca | Go どうしなら使える（Go 1.27 以降でビルドしたもの）。OpenSSL を使うものとの間は次の行 |
-| nginx・curl など OpenSSL を使うもの | OpenSSL を使うものどうしなら、**OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない。**Go 1.27 でビルドしたもの（Go のアプリ・mtls-agent・mtls-ca）との間では、ML-DSA の CA が署名した証明書が通じない**: Go 1.27 は TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)）ため、OpenSSL のクライアントは Go のサーバにクライアント証明書を送らず（Go の側のログは `client didn't provide a certificate`）、OpenSSL のサーバは Go のクライアントとの握手を `handshake failure` で断る（Go 1.27.4 と OpenSSL 3.5.5 で確認）。OpenSSL のクライアントが Go のサーバの証明書を検証すること（ACME サーバへの接続など、クライアント証明書を使わない接続）はできる。Go の対応を待つ |
+| nginx・curl など OpenSSL を使うもの | OpenSSL を使うものどうしなら、**OpenSSL 3.5 以降**で使える（nginx 1.29 と curl 8.14 の Debian trixie 版〔OpenSSL 3.5.5〕で確認済み）。OpenSSL 3.0（Debian bookworm・Ubuntu 24.04 など）では使えない。**Go 1.27 でビルドしたもの（Go のアプリ・mtls-agent・mtls-ca）との間では、ML-DSA の CA が署名した証明書が通じない**: Go 1.27 は TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外している（[go.dev/issue/82536](https://go.dev/issue/82536)）ため、OpenSSL のクライアントは Go のサーバにクライアント証明書を送らず（Go の側のログは `client didn't provide a certificate`）、OpenSSL のサーバは Go のクライアントとのハンドシェイクを `handshake failure` で断る（Go 1.27.4 と OpenSSL 3.5.5 で確認）。OpenSSL のクライアントが Go のサーバの証明書を検証すること（ACME サーバへの接続など、クライアント証明書を使わない接続）はできる。Go の対応を待つ |
 | ACME クライアント（lego・certbot・acme.sh・cert-manager など、旧版の mtls-agent） | mtls-ca の ACME サーバの証明書は中間 CA が署名するので、中間 CA を ML-DSA にすると、ML-DSA に対応していないクライアントは ACME サーバにつながらない。**証明書を更新できず、末端の証明書（既定 24 時間）が切れて通信が止まる**。手順 3 の前に、すべてを対応した版（Go 1.27 以降でビルドしたもの、または OpenSSL 3.5 以降を使うもの）にしておく |
 | 上の表に無い TLS の実装（Go 1.27 より前でビルドした Go のアプリ、Java・.NET・rustls・BoringSSL〔Envoy など〕など） | ML-DSA の証明書の検証と、TLS の署名方式（`mldsa44` / `mldsa65` / `mldsa87`）への対応を、移る前に確かめる |
 | TLS 1.2 | **ML-DSA は TLS 1.3 でしか使えない**。TLS 1.2 だけの相手とは、`remote error: tls: internal error` など原因の分かりにくいエラーでつながらない。`mtls.Config.MinVersion`（既定は TLS 1.3）や nginx の `ssl_protocols` で TLS 1.2 を許している場合は、相手が TLS 1.3 を使えることを確かめる |
@@ -199,7 +199,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 | 連携版 | 使える（トラストバンドルは中間 CA の鍵、ルート CA の入れ替えの予告は古いルート CA の鍵で、ML-DSA の署名〔RFC 9964〕をする）。ただし、**受け取る側を先にこの版以降にする**: 全サーバの mtls-agent（トラストバンドルを確かめる）と、各連携先の mtls-ca・`mtlsctl`（予告を取り込む）。古い版は ML-DSA の署名を読めず、トラストバンドルの更新に失敗し続け、トラストバンドルの有効期限（既定 2 日）が切れると連携先を信頼しなくなる。連携先が `algorithms.partner_root_keys` を狭めていれば、ML-DSA の鍵の種類を足してもらう |
 | ACME のアカウント鍵 | mtls-agent は ECDSA のまま（ACME のクライアント `golang.org/x/crypto/acme` が ML-DSA に対応していない）。CA は ML-DSA（`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`）のアカウント鍵も受け付ける（ML-DSA に対応したほかの ACME クライアント向け）。アカウント鍵で偽造できるのは発行の要求で、EAB 鍵で許可された名前の範囲に限られる。公開鍵は CA にしか渡らない |
 
-- 大きさ: 証明書 1 枚が約 7 KB（ECDSA は 1 KB 未満）になり、握手でやり取りするデータが 10 KB 以上増えます。
+- 大きさ: 証明書 1 枚が約 7 KB（ECDSA は 1 KB 未満）になり、ハンドシェイクでやり取りするデータが 10 KB 以上増えます。
 - 偽造を防ぐのは **CA（ルート・中間）の署名**です。末端だけを ML-DSA にしても、CA が従来の方式のままでは、破られたときに偽造を防げません。末端の鍵を ML-DSA にすると、公開鍵から秘密鍵を求めてなりすますことを防げます。両方を ML-DSA にしてください。
 
 ### 手順
@@ -374,10 +374,10 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 通信を保存しておき後で解読する攻撃に備えられているかは、接続ごとの鍵交換の方式で決まります。
 Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方式（`X25519MLKEM768`）を使います。相手が対応していなければ、従来の方式（`X25519` など）になります。
 
-- **Go のアプリ**: 握手を終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
+- **Go のアプリ**: ハンドシェイクを終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
   属性 `category=tls` で絞り込み、`post_quantum_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
   - 受ける側（サーバ）: `http.Server` の `ConnState` に `mtls.ObserveConnState(mtls.LogConnection(nil))` を渡します。接続ごとに 1 回記録します。
-  - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。握手のたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
+  - つなぐ側（クライアント）: 要求の context に `httptrace.WithClientTrace(ctx, mtls.ClientTrace(mtls.LogConnection(nil)))` を付けます。ハンドシェイクのたびに 1 回記録します（接続を使い回したときは記録しない）。TLS 1.3 では、サーバがこちらの証明書を拒否した接続も記録されます（拒否は要求のエラーで分かります）。記録するのはサーバの証明書と合意した鍵交換なので、サーバの方式の棚卸しには影響しません。
 
   ```go
   srv := &http.Server{
@@ -391,7 +391,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
   INFO mtls: 接続した category=tls server=true peer=[app1.internal.example.com] tls_version="TLS 1.3" key_exchange=X25519 hybrid_key_exchange=false post_quantum_key_exchange=false cipher_suite=TLS_AES_128_GCM_SHA256 peer_key=ecdsa-p256 peer_signature=ECDSA-SHA256
   ```
 
-  `LogConnection` は接続（握手）ごとに 1 行出します。毎回つなぎ直す相手（ヘルスチェックなど）が多いサーバでは、ログではなく自分の関数を渡し（`mtls.ConnectionInfo` を受け取る）、相手と方式の組ごとに数えてください。
+  `LogConnection` は接続（ハンドシェイク）ごとに 1 行出します。毎回つなぎ直す相手（ヘルスチェックなど）が多いサーバでは、ログではなく自分の関数を渡し（`mtls.ConnectionInfo` を受け取る）、相手と方式の組ごとに数えてください。
   `post_quantum_key_exchange`（`PostQuantumKeyExchange`）は、耐量子の方式（ハイブリッド方式と、`key_exchange: cnsa2` で使われ得る ML-KEM 単体の `MLKEM1024`）なら true です。`hybrid_key_exchange`（`HybridKeyExchange`）は従来の方式と ML-KEM を組み合わせた方式のときだけ true です（ML-KEM 単体は false）。
   `cipher_suite` は暗号スイートで、共通鍵暗号が AES-128 か AES-256 かが分かります（CNSA 2.0 は AES-256 を求めます。[セキュリティ設計](security.md#cnsa-20-との対応)）。
 
@@ -428,7 +428,7 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 
   ビルドした Go の版は、mtls-agent なら `mtls-agent version`、ほかの Go 製のクライアントは `go version <バイナリのパス>` で確かめます。
 - `hybrid` / `cnsa2` は TLS 1.3 だけで使えます。mtls-ca・mtls-agent は TLS 1.3 だけにします。`mtls` ライブラリで `MinVersion` を TLS 1.2 にしているとエラーになります。
-- 限った後に対応していない相手からつなぐと、握手が失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば元の方針に戻します。
+- 限った後に対応していない相手からつなぐと、ハンドシェイクが失敗します（従来の方式に落ちない）。相手の方式を確かめてから限り、問題があれば元の方針に戻します。
 - **GODEBUG**: `GODEBUG=tlsmlkem=0`（または `tlssecpmlkem=0`）で、Go の既定から耐量子の方式を外せます。`default` のままこれが付いていると、
   mtls-ca・mtls-agent・`mtls` ライブラリは警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。mtls-ca・`mtls` ライブラリは起動時（設定を作るとき）、
   mtls-agent は起動時と設定を読み直したとき（`systemctl reload`）に確かめます。

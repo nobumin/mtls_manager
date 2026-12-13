@@ -61,7 +61,7 @@ func clientHelloSignatureAlgorithms(t *testing.T) (sigAlgs, certSigAlgs []tls.Si
 			return
 		}
 		defer conn.Close()
-		// 相手は ClientHello を読んだら切るので、握手は失敗する（ClientHello を送らせるためだけに使う）。
+		// 相手は ClientHello を読んだら切るので、ハンドシェイクは失敗する（ClientHello を送らせるためだけに使う）。
 		_ = tls.Client(conn, &tls.Config{ServerName: "upstream.test", MinVersion: tls.VersionTLS13}).Handshake()
 	}()
 	conn, err := ln.Accept()
