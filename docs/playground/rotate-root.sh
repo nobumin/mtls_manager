@@ -8,8 +8,8 @@
 #   5. 古いルート CA を外す（ca_root を変えて SIGHUP）
 # 使い方: ./rotate-root.sh [ルート CA の鍵の種類]（既定 rsa-4096）。中間 CA・各サーバ・管理者の鍵は、ルート CA に合わせて次のとおり:
 #   rsa-* → rsa-3072、ml-dsa-44 → ml-dsa-44、ml-dsa-65 / ml-dsa-87 → ml-dsa-65（耐量子の署名。運用ガイドの「耐量子の署名（ML-DSA）へ移る」）、それ以外 → ecdsa-p256
-# ML-DSA に入れ替えると、管理画面はブラウザで開けなくなる（ブラウザが ML-DSA に対応していないため。curl では開ける）。
-# ブラウザで使うには、もう一度 ECDSA などに入れ替える（./rotate-root.sh ecdsa-p384）。
+# ML-DSA に入れ替えると、管理画面は ML-DSA に対応したブラウザ（Chrome 158 で確認）でしか開けず、管理者の鍵も ECDSA に戻す必要がある
+# （ブラウザの鍵の保管場所が ML-DSA の鍵を取り込めないため）。curl（OpenSSL）は、Go 1.27 の間は管理者の証明書を送らないので入れない。
 # ルート CA が変わるので、管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -156,10 +156,11 @@ printf '%s\n' "$(t "管理者:" "administrator:")"
 m mtls-agent check -config /etc/mtls-agent-admin/config.yaml | sed -n '/^  /p'
 case "$KEY" in
   ml-dsa-*)
-    # 管理画面のサーバ証明書も ML-DSA の中間 CA が署名するので、ML-DSA に対応していないブラウザでは開けない
-    printf '%s\n' "$(t "管理画面は、ブラウザでは開けない（ブラウザが ML-DSA に対応していないため）。curl（OpenSSL 3.5）なら開ける:" "The admin UI cannot be opened in a browser (browsers do not support ML-DSA). curl (OpenSSL 3.5) can open it:")"
-    printf '  %s\n' "$DC exec mtls-manager curl --cacert /out/root.crt --cert /out/admin.crt --key /out/admin.key https://ca.$DOMAIN:9443/"
-    printf '%s\n' "$(t "ブラウザで使うには、もう一度入れ替える（./rotate-root.sh ecdsa-p384）。" "To use it in a browser, rotate again (./rotate-root.sh ecdsa-p384).")"
+    # 管理画面のサーバ証明書も ML-DSA の中間 CA が署名するので、ML-DSA に対応していないブラウザでは開けない。
+    # Chrome 158 では開けるが、ブラウザの鍵の保管場所（NSS 3.98）が ML-DSA の鍵を取り込めないので、管理者の鍵は ECDSA に戻す
+    printf '%s\n' "$(t "管理画面は、ML-DSA に対応したブラウザ（Chrome 158 で確認）でしか開けない。管理者の鍵は ML-DSA なので、ブラウザに取り込めない。ブラウザで使うには、管理者の鍵を ECDSA に戻して取り直す:" "The admin UI can only be opened in a browser that supports ML-DSA (confirmed with Chrome 158). The administrator key is ML-DSA, which browsers cannot import. To use the admin UI in a browser, switch the administrator key back to ECDSA and re-obtain the certificate:")"
+    printf '  %s\n' "$DC exec mtls-manager sh -c \"sed -i '/^key_type:/d' /etc/mtls-agent-admin/config.yaml && echo 'key_type: \\\"ecdsa-p256\\\"' >> /etc/mtls-agent-admin/config.yaml\" && ./renew-admin.sh"
+    printf '%s\n' "$(t "そのあと、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。ML-DSA に対応していないブラウザで使うには、もう一度入れ替える（./rotate-root.sh ecdsa-p384）。" "Then import the new out/root.crt and out/admin.p12 into your browser again. To use a browser without ML-DSA support, rotate again (./rotate-root.sh ecdsa-p384).")"
     ;;
   *)
     printf '%s\n' "$(t "管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。" "To open the admin UI, import the new out/root.crt and out/admin.p12 into your browser again.")"
