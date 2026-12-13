@@ -34,7 +34,7 @@ func (r *recorder) all() []mtls.ConnectionInfo {
 	return slices.Clone(r.got)
 }
 
-// observedServer は、握手を終えた接続を rec に記録する mTLS のサーバを起動する（app1 だけを許可する）。
+// observedServer は、ハンドシェイクを終えた接続を rec に記録する mTLS のサーバを起動する（app1 だけを許可する）。
 func observedServer(t *testing.T, iss *pki.Issuer, dir string, rec *recorder) string {
 	t.Helper()
 	f := writeLeaf(t, iss, dir, "api."+testca.Domain)
@@ -69,7 +69,7 @@ func getTraced(hc *http.Client, url string, trace *httptrace.ClientTrace) error 
 	return res.Body.Close()
 }
 
-// 握手を終えた接続ごとに 1 回、サーバ側（ObserveConnState）とクライアント側（ClientTrace）で方式が記録される。
+// ハンドシェイクを終えた接続ごとに 1 回、サーバ側（ObserveConnState）とクライアント側（ClientTrace）で方式が記録される。
 // 同じ接続で要求を重ねても、記録は 1 回。
 func TestObserveConnStateAndClientTrace(t *testing.T) {
 	dir := t.TempDir()
@@ -128,7 +128,7 @@ func TestObserveClassicalKeyExchange(t *testing.T) {
 	}
 }
 
-// 握手が成功しなかった接続は記録しない。
+// ハンドシェイクが成功しなかった接続は記録しない。
 //   - 許可していない相手
 //   - 許可した相手の証明書を、その秘密鍵を持たずに出した相手（証明書は秘密ではないので、第三者も手に入れられる）
 func TestObserveSkipsFailedHandshakes(t *testing.T) {
@@ -171,7 +171,7 @@ func TestObserveSkipsFailedHandshakes(t *testing.T) {
 	}
 
 	if got := rec.all(); len(got) != 0 {
-		t.Fatalf("握手が成功しなかった接続を記録した: %+v", got)
+		t.Fatalf("ハンドシェイクが成功しなかった接続を記録した: %+v", got)
 	}
 }
 

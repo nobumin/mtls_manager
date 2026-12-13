@@ -40,8 +40,8 @@ check() {
   case $expect in
     ok)     [ $rc -eq 0 ] && [ "$code" = 200 ] && printf '%s' "$out" | grep -qF "$want" && ok=true ;;
     code:*) [ "$code" = "${expect#code:}" ] && ok=true ;;
-    # TLS で拒否されたときの curl の終了コードだけを合格にする。35: 握手の失敗、55・56: 握手の後に切られた
-    # （TLS 1.3 では、サーバはクライアント証明書を握手の後で拒否するので、送信中・受信中に切られる）。
+    # TLS で拒否されたときの curl の終了コードだけを合格にする。35: ハンドシェイクの失敗、55・56: ハンドシェイクの後に切られた
+    # （TLS 1.3 では、サーバはクライアント証明書をハンドシェイクの後で拒否するので、送信中・受信中に切られる）。
     # 名前が引けない（6）・つながらない（7）などは、拒否を確かめたことにならないので不合格。
     reject) case $rc in 35|55|56) ok=true ;; esac ;;
   esac
@@ -64,13 +64,13 @@ check "$(t "server-b → server-a（Go）" "server-b → server-a (Go)")" ok "he
 
 echo "== $(t "クライアント証明書が無いと拒否される" "Connections without a client certificate are refused")"
 check "$(t "証明書なし → server-b（nginx は 400）" "no certificate → server-b (nginx returns 400)")" code:400 "" server-a --cacert "$TLS/ca.pem" "$B"
-check "$(t "証明書なし → server-a（TLS の握手で拒否）" "no certificate → server-a (refused in the TLS handshake)")" reject "" server-b --cacert "$TLS/ca.pem" "$A"
+check "$(t "証明書なし → server-a（TLS のハンドシェイクで拒否）" "no certificate → server-a (refused in the TLS handshake)")" reject "" server-b --cacert "$TLS/ca.pem" "$A"
 
 echo "== $(t "同じ CA の正しい証明書でも、許可していない相手は拒否される" "Peers that are not allowed are refused, even with a valid certificate from the same CA")"
 # shellcheck disable=SC2086
 check "$(t "管理者の証明書 → server-b（nginx は 403）" "administrator certificate → server-b (nginx returns 403)")" code:403 "" mtls-manager $admin "$B"
 # shellcheck disable=SC2086
-check "$(t "管理者の証明書 → server-a（TLS の握手で拒否）" "administrator certificate → server-a (refused in the TLS handshake)")" reject "" mtls-manager $admin "$A"
+check "$(t "管理者の証明書 → server-a（TLS のハンドシェイクで拒否）" "administrator certificate → server-a (refused in the TLS handshake)")" reject "" mtls-manager $admin "$A"
 
 echo
 if [ $failed -eq 0 ]; then

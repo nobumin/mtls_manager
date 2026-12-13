@@ -170,9 +170,9 @@ docker compose logs server-a server-b
 | server-a → server-b（nginx） | `hello from server-b (nginx), client=CN=server-a.playground.internal` |
 | server-b → server-a（Go） | `hello, [server-b.playground.internal]` |
 | 証明書なし → server-b | nginx が `400`（クライアント証明書が無い） |
-| 証明書なし → server-a | TLS の握手で拒否される |
+| 証明書なし → server-a | TLS のハンドシェイクで拒否される |
 | 管理者の証明書 → server-b | nginx が `403`（同じ CA の正しい証明書でも、許可した相手ではない） |
-| 管理者の証明書 → server-a | TLS の握手で拒否される（同上） |
+| 管理者の証明書 → server-a | TLS のハンドシェイクで拒否される（同上） |
 
 curl で 1 つずつ試すこともできます。server-a から server-b を呼び出すには、次のようにします。
 
@@ -188,7 +188,7 @@ docker compose exec server-b curl --cacert /etc/mtls-agent/tls/ca.pem --cert /et
 
 証明書（`--cert` / `--key`）を外すと、どちらも拒否されることを確かめられます。
 
-server-a（Go のアプリ）は、握手を終えた接続ごとに、使った暗号の方式をログに出します（`mtls.ObserveConnState` と `mtls.LogConnection`）。
+server-a（Go のアプリ）は、ハンドシェイクを終えた接続ごとに、使った暗号の方式をログに出します（`mtls.ObserveConnState` と `mtls.LogConnection`）。
 server-b の curl は Debian 13 の OpenSSL 3.5 を使うので、鍵交換は耐量子のハイブリッド方式と出ます（`key_exchange` が `X25519MLKEM768`、`hybrid_key_exchange` が `true`）。
 OpenSSL 3.4 以前の相手なら、従来の方式（`X25519`）に落ちます（[運用ガイド](../ja/operations.md#使っている暗号の方式を確かめる)）。
 
