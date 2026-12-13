@@ -87,7 +87,7 @@ Docker だけで、**プライベートネットワークの 2 台のサーバ�
 | できないこと | 理由 |
 | --- | --- |
 | 耐量子の署名 ML-DSA への入れ替え（`./rotate-root.sh ml-dsa-87`） | Go 1.27 は、TLS の `signature_algorithms_cert`（受け付ける証明書の署名方式）から ML-DSA を外しています（[go.dev/issue/82536](https://go.dev/issue/82536)）。このため、ML-DSA の CA が署名した証明書は、Go（server-a・mtls-ca）と OpenSSL 3.5（server-b の nginx・curl）の間で通じません（どちらの向きも。Go どうし、OpenSSL どうしは通じる）。`rotate-root.sh` は、途中で通信が止まらないよう、始める前に止まります。Go が対応したら、この確認を外して実行できるようにします（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査で見張っている） |
-| 管理画面を ML-DSA の証明書で使う | 今のブラウザが ML-DSA の証明書に対応していない |
+| 管理画面を ML-DSA の証明書で使う | 上の ML-DSA への入れ替えができないため。入れ替えられるようになっても、ブラウザで使うには Chrome 158 などの ML-DSA に対応したブラウザが要り、管理者の鍵は ECDSA にしておく（ブラウザの鍵の保管場所が ML-DSA の鍵を取り込めない。運用ガイドの「[耐量子の署名（ML-DSA）へ移る](../ja/operations.md#耐量子の署名ml-dsaへ移る)」） |
 | mtls-agent のアカウント鍵を ML-DSA にする | ACME のクライアント（`golang.org/x/crypto/acme`）が対応していない（[#37](https://github.com/nobumin/mtls_manager/issues/37)。定期検査で対応を見張っている） |
 | 中間 CA の鍵を外部の署名プロセス（HSM / KMS）に置く（`intermediate_signer`） | イメージに署名プロセスの見本（`examples/extsigner`）を入れていない |
 | 連携版（別々の mtls-manager の間の信頼） | CA が 1 つしかない |
@@ -298,6 +298,8 @@ server-a・server-b は一度も再起動しません（SIGHUP は `systemctl re
 > OpenSSL（server-b の nginx・curl）の間で通じず、4/5 で server-b ⇔ server-a が止まるためです（[できないこと](#playground-でできることできないこと)）。
 > 本番で ML-DSA へ移るときも、Go と OpenSSL が混ざる構成では同じことが起きます。移る前に、つなぐ相手の組み合わせを確かめてください
 > （[運用ガイド](../ja/operations.md#耐量子の署名ml-dsaへ移る)）。
+> Go が対応して入れ替えられるようになっても、ML-DSA のルート CA（`out/root.crt`）は、Linux の Chrome では [4-2](#4-2-管理者の証明書とルート-ca-をブラウザに読み込む) の「証明書の管理」から登録できません
+> （Chrome が使う NSS が対応していないため）。Chrome のポリシー `CACertificates` で渡すか、`out/root.crt` の読み込みを省いてブラウザの警告画面から進んでください。
 
 ### 5-2. アカウント鍵を入れ替えて、受け付ける方式を狭める
 

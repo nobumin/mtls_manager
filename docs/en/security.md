@@ -98,7 +98,7 @@ Sources:
 
 To get close to CNSA 2.0, use `ml-dsa-87` for the root CA, intermediate CA and end entities, and set `key_exchange` (`KeyExchange`) to `cnsa2` on mtls-ca and on every server's mtls-agent and application. This comes with the following limits.
 
-- **Browsers**: current browsers cannot open the admin UI (they support neither ML-DSA certificates nor ML-KEM-1024 key exchange).
+- **Browsers**: current browsers cannot open the admin UI (they do not support ML-KEM-1024 key exchange). With ML-DSA certificates alone, Chrome 158 was confirmed to open it (when the administrator's key is ECDSA; see the [compatibility table in the operations guide](operations.md#moving-to-post-quantum-signatures-ml-dsa)).
 - **Federation**: available. Upgrade mtls-agent on every server and the partners' mtls-ca to this version or later first (older versions cannot read ML-DSA signatures).
 - **OpenSSL peers**: nginx and curl need OpenSSL 3.5 or later and an explicit group setting (`ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024;`, `curl --curves SecP384r1MLKEM1024`). In addition, while on Go 1.27, ML-DSA certificates do not work between Go and OpenSSL ([Not yet possible](#not-yet-possible-planned)).
 
@@ -124,7 +124,7 @@ The NSA advisory asks for an inventory of cryptographic dependencies, risk asses
 | Item | Plan |
 | --- | --- |
 | Distributing `ca_root` to servers signed (less manual work for root CA rotation) | [#18](https://github.com/nobumin/mtls_manager/issues/18) |
-| Remaining work for post-quantum signatures (ML-DSA): mtls-agent's ACME account key (waiting for `golang.org/x/crypto/acme`), making the admin UI usable from browsers | [#37](https://github.com/nobumin/mtls_manager/issues/37) |
+| Remaining work for post-quantum signatures (ML-DSA): mtls-agent's ACME account key (waiting for `golang.org/x/crypto/acme`), using the admin UI from a browser with an ML-DSA administrator key (browser key stores cannot import ML-DSA keys) | [#37](https://github.com/nobumin/mtls_manager/issues/37) |
 | Revocation checks in the library (HSM / KMS for the intermediate CA key is done with `intermediate_signer`; the root CA key stays a file on the offline machine) | [#20](https://github.com/nobumin/mtls_manager/issues/20) |
 | Limiting Go-to-Go connections to AES-256 (CNSA 2.0) | Waiting for Go, which has no setting for TLS 1.3 cipher suites ([Mapping to CNSA 2.0](#mapping-to-cnsa-20)) |
 | Using ML-DSA certificates between Go and OpenSSL (nginx, curl). Go 1.27 omits ML-DSA from the TLS `signature_algorithms_cert` extension ([go.dev/issue/82536](https://go.dev/issue/82536)) | Waiting for Go ([#37](https://github.com/nobumin/mtls_manager/issues/37); the scheduled check in `weekly.yml`, `test/upstream/`, reports the week it returns; [operations guide](operations.md#check-before-moving)) |
