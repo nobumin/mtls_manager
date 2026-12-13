@@ -10,6 +10,7 @@
 #   rsa-* → rsa-3072、ml-dsa-44 → ml-dsa-44、ml-dsa-65 / ml-dsa-87 → ml-dsa-65（耐量子の署名。運用ガイドの「耐量子の署名（ML-DSA）へ移る」）、それ以外 → ecdsa-p256
 # ML-DSA に入れ替えると、管理画面は ML-DSA に対応したブラウザ（Chrome 158 で確認）でしか開けず、管理者の鍵も ECDSA に戻す必要がある
 # （ブラウザの鍵の保管場所が ML-DSA の鍵を取り込めないため）。curl（OpenSSL）は、Go 1.27 の間は管理者の証明書を送らないので入れない。
+# ML-DSA のルート CA は、Linux の Chrome では「証明書の管理」から登録できない（NSS が対応していない）。Chrome のポリシー CACertificates で渡す。
 # ルート CA が変わるので、管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -160,7 +161,9 @@ case "$KEY" in
     # Chrome 158 では開けるが、ブラウザの鍵の保管場所（NSS 3.98）が ML-DSA の鍵を取り込めないので、管理者の鍵は ECDSA に戻す
     printf '%s\n' "$(t "管理画面は、ML-DSA に対応したブラウザ（Chrome 158 で確認）でしか開けない。管理者の鍵は ML-DSA なので、ブラウザに取り込めない。ブラウザで使うには、管理者の鍵を ECDSA に戻して取り直す:" "The admin UI can only be opened in a browser that supports ML-DSA (confirmed with Chrome 158). The administrator key is ML-DSA, which browsers cannot import. To use the admin UI in a browser, switch the administrator key back to ECDSA and re-obtain the certificate:")"
     printf '  %s\n' "$DC exec mtls-manager sh -c \"sed -i '/^key_type:/d' /etc/mtls-agent-admin/config.yaml && echo 'key_type: \\\"ecdsa-p256\\\"' >> /etc/mtls-agent-admin/config.yaml\" && ./renew-admin.sh"
-    printf '%s\n' "$(t "そのあと、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。ML-DSA に対応していないブラウザで使うには、もう一度入れ替える（./rotate-root.sh ecdsa-p384）。" "Then import the new out/root.crt and out/admin.p12 into your browser again. To use a browser without ML-DSA support, rotate again (./rotate-root.sh ecdsa-p384).")"
+    printf '%s\n' "$(t "そのあと、新しい out/admin.p12 をブラウザに読み込み直す。ML-DSA に対応していないブラウザで使うには、もう一度入れ替える（./rotate-root.sh ecdsa-p384）。" "Then import the new out/admin.p12 into your browser again. To use a browser without ML-DSA support, rotate again (./rotate-root.sh ecdsa-p384).")"
+    # NSS 3.98（Linux の Chrome が使う）は ML-DSA のルート CA を登録できない（certutil -A が SEC_ERROR_ADDING_CERT）
+    printf '%s\n' "$(t "新しい out/root.crt（ML-DSA のルート CA）は、Linux の Chrome では「証明書の管理」から登録できない（NSS が対応していない）。Chrome のポリシー CACertificates で渡すか、out/root.crt の読み込みを省いて、ブラウザの警告画面から進む（README の「4-2」の注記）。" "The new out/root.crt (an ML-DSA root CA) cannot be added through \"Manage certificates\" in Chrome on Linux (NSS does not support it). Give it through the Chrome policy CACertificates, or skip importing out/root.crt and proceed from the browser's warning page (see the note in 4-2 of the README).")"
     ;;
   *)
     printf '%s\n' "$(t "管理画面を開くには、新しい out/root.crt と out/admin.p12 をブラウザに読み込み直す。" "To open the admin UI, import the new out/root.crt and out/admin.p12 into your browser again.")"

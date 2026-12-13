@@ -305,6 +305,8 @@ At the end, `mtls-agent check` shows that the key type and signature of the cert
 > and OpenSSL (nginx and curl on server-b), and server-b ⇔ server-a would stop at 4/5 ([what you cannot try](#what-the-playground-can-and-cannot-do)).
 > The same happens in production when you move to ML-DSA with a mix of Go and OpenSSL. Check the combinations of peers before you move
 > ([operations guide](../en/operations.md#moving-to-post-quantum-signatures-ml-dsa)).
+> Even once Go supports it and the rotation works, an ML-DSA root CA (`out/root.crt`) cannot be added through "Manage certificates" in Chrome on Linux as in
+> [4-2](#4-2-import-the-administrators-certificate-and-the-root-ca-into-your-browser) (the NSS that Chrome uses does not support it). Give it through the Chrome policy `CACertificates`, or skip importing `out/root.crt` and proceed from the browser's warning page.
 
 ### 5-2. Replace the account keys and narrow the accepted algorithms
 

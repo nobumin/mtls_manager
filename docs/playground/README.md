@@ -298,6 +298,8 @@ server-a・server-b は一度も再起動しません（SIGHUP は `systemctl re
 > OpenSSL（server-b の nginx・curl）の間で通じず、4/5 で server-b ⇔ server-a が止まるためです（[できないこと](#playground-でできることできないこと)）。
 > 本番で ML-DSA へ移るときも、Go と OpenSSL が混ざる構成では同じことが起きます。移る前に、つなぐ相手の組み合わせを確かめてください
 > （[運用ガイド](../ja/operations.md#耐量子の署名ml-dsaへ移る)）。
+> Go が対応して入れ替えられるようになっても、ML-DSA のルート CA（`out/root.crt`）は、Linux の Chrome では [4-2](#4-2-管理者の証明書とルート-ca-をブラウザに読み込む) の「証明書の管理」から登録できません
+> （Chrome が使う NSS が対応していないため）。Chrome のポリシー `CACertificates` で渡すか、`out/root.crt` の読み込みを省いてブラウザの警告画面から進んでください。
 
 ### 5-2. アカウント鍵を入れ替えて、受け付ける方式を狭める
 
