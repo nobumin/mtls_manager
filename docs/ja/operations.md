@@ -207,7 +207,7 @@ playground では、この手順を `./rotate-root.sh` で練習できます（2
 [ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で行います。違いは次のとおりです。
 
 1. 手順 1 で、ルート CA を `-key-type ml-dsa-87`、中間 CA を `-key-type ml-dsa-65`（CNSA 2.0 に合わせるなら `ml-dsa-87`）で作る。
-2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.4)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。Go と OpenSSL を使うものが mTLS でつながる組み合わせ（Go のアプリ ⇔ nginx など）があれば、上の表のとおり Go 1.27 では通じないので、手順 3 に進まない。
+2. 手順 1 の後（手順 3 の前）に、各サーバの ACME クライアントとつなぐ相手が ML-DSA に対応していることを、上の表に沿って確かめる。mtls-agent・mtls-ca・mtlsctl の `version`（例: `mtls-agent version`）は、ビルドした Go の版も表示する（出力の例: `mtls-agent v1.2.3 (go1.27.5)`。Go 1.27 以降なら対応）。括弧の付かない出力（例: `mtls-agent v1.2.3`）なら、Go の版を表示する前の版なので、`go version <バイナリのパス>` で確かめる。lego・cert-manager など Go 製のほかのクライアントは `go version <バイナリのパス>` でビルドした Go の版が分かる（確かめる機械に Go が要る）。OpenSSL の版は `openssl version`。Go と OpenSSL を使うものが mTLS でつながる組み合わせ（Go のアプリ ⇔ nginx など）があれば、上の表のとおり Go 1.27 では通じないので、手順 3 に進まない。
 3. 手順 3 で中間 CA を切り替えると、ML-DSA に対応していないブラウザからは管理画面を開けなくなる。管理画面をブラウザで使い続ける場合は、使うブラウザの対応を確かめてから手順 3 に進み、管理者の `key_type` は ECDSA のままにする（上の表の「管理画面（ブラウザ）」の行）。
 4. 手順 4 で、各サーバの `key_type` を `ml-dsa-65`（または `ml-dsa-87`）にしてから `sudo systemctl reload mtls-agent` を行う。
 
@@ -373,6 +373,7 @@ sudo mtlsctl federation suspend -config /etc/mtls-ca/config.yaml -id b-corp -rea
 
 通信を保存しておき後で解読する攻撃に備えられているかは、接続ごとの鍵交換の方式で決まります。
 Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方式（`X25519MLKEM768`）を使います。相手が対応していなければ、従来の方式（`X25519` など）になります。
+Go 1.27.5 以降は、従来の方式の優先順が P-384 → P-521 → X25519 → P-256 になりました。Go がつなぐ側のときは、耐量子に対応していない相手とは `CurveP384` になることがあります（Go 1.27.5 のクライアントと OpenSSL 3.0.22 のサーバで確認。Go 1.27.4 では `X25519`）。Go が受ける側のときは、OpenSSL 3.0 のクライアントとは `X25519` のままでした（Go 1.27.5 のサーバで確認）。
 
 - **Go のアプリ**: ハンドシェイクを終えた接続ごとに、方式を記録できます（相手が証明書の秘密鍵を持つことまで確かめた後に記録する）。
   属性 `category=tls` で絞り込み、`post_quantum_key_exchange=false` の行の `peer` が、まだ従来の方式でつないでいる相手です。
@@ -432,7 +433,19 @@ Go どうしの接続は、Go 1.27 の既定で耐量子のハイブリッド方
 - **GODEBUG**: `GODEBUG=tlsmlkem=0`（または `tlssecpmlkem=0`）で、Go の既定から耐量子の方式を外せます。`default` のままこれが付いていると、
   mtls-ca・mtls-agent・`mtls` ライブラリは警告を出します（`GODEBUG で耐量子の鍵交換が外されている`）。mtls-ca・`mtls` ライブラリは起動時（設定を作るとき）、
   mtls-agent は起動時と設定を読み直したとき（`systemctl reload`）に確かめます。
-  `hybrid` / `cnsa2` は方式を明示するので、GODEBUG の影響を受けません。
+  `hybrid` / `cnsa2` は方式を明示するので、`tlsmlkem`・`tlssecpmlkem` の影響を受けません。
+- **GODEBUG の `tlskex` / `tlsauth`（Go 1.27.5 以降）**: プロセス全体の TLS で使える方式を限る設定で、`key_exchange`・`KeyExchange` より優先されます（`hybrid` / `cnsa2` にも効きます）。
+  値は `all`（既定。限らない）/ `no256ecc` / `pq` です。mtls_manager はこれらを設定しません。鍵交換を限るには、まず `key_exchange` を使ってください（どの接続に効くかを設定ごとに決められます）。
+  - `tlskex=pq`: 鍵交換を耐量子の方式（ハイブリッド方式と ML-KEM 単体）だけにします。`key_exchange: hybrid` を全部の接続にかけるのに近い働きです。`tlskex=no256ecc` は、それに P-384・P-521 を加えたものです。
+  - `tlsauth=no256ecc`: ECDSA P-256 の鍵の証明書を受け付けません。対象は末端だけでなく、**ルート CA を含むチェーンのすべての証明書**です。付ける前に、次をすべて P-256 以外（`ecdsa-p384` など）にしてください。
+    - 各サーバの `key_type`（mtls-agent の既定は `ecdsa-p256`）と、管理者の `key_type`
+    - 中間 CA の鍵（`mtlsctl intermediate csr` の `-key-type` の既定は `ecdsa-p256`）。P-256 なら、[中間 CA を更新する](#中間-ca-を更新する有効期限の前)手順で、P-384 などの中間 CA に先に移す。その手順 1 の `mtlsctl intermediate csr` には `-key-type ecdsa-p384` などを付ける（付けないと、また P-256 の中間 CA ができる）。
+      切り替えた直後は、古い中間 CA が署名した証明書が残っています（各サーバは次の更新で切り替わる。既定で最長 24 時間）。全サーバと管理者の証明書が新しい中間 CA のものになってから付けてください。急ぐときは各サーバで `sudo mtls-agent renew -force` を実行します。切り替わったことは、各サーバの `mtls-agent check` の「中間 CA:」の行の鍵（`ecdsa-p384` など）で確かめます
+    - ルート CA の鍵（`mtlsctl root create` の既定は `ecdsa-p384` なので、既定のままなら対象外）。P-256 なら、[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で先に移す
+
+    中間 CA が P-256 のまま付けると、mTLS の通信がすべて止まります。mtls-ca の ACME サーバの証明書も同じ中間 CA が署名しているので、mtls-agent は証明書を更新できなくなります（Go 1.27.5 で、中間 CA が P-256 のチェーンは `certificate chain is not allowed by GODEBUG setting tlsauth=no256ecc` で拒否された）。
+  - `tlsauth=pq`: 証明書を ML-DSA だけに限ります。ルート CA を含むチェーンのすべての証明書の鍵が ML-DSA である必要があり、TLS 1.3 だけで使えます。Go 1.27 では Go と OpenSSL の間で ML-DSA の証明書が通じないので（[耐量子の署名（ML-DSA）へ移る](#耐量子の署名ml-dsaへ移る)）、Go どうしの構成に限られます。
+  - どちらも実行中には変えられません（環境変数 `GODEBUG` か、ビルド時の `//go:debug` で指定します）。値が誤っていると、プロセスは起動時に止まります。
 
 ### 受け付ける方式を狭める（`algorithms`）
 
