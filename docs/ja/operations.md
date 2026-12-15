@@ -439,7 +439,8 @@ Go 1.27.5 以降は、従来の方式の優先順が P-384 → P-521 → X25519 
   - `tlskex=pq`: 鍵交換を耐量子の方式（ハイブリッド方式と ML-KEM 単体）だけにします。`key_exchange: hybrid` を全部の接続にかけるのに近い働きです。`tlskex=no256ecc` は、それに P-384・P-521 を加えたものです。
   - `tlsauth=no256ecc`: ECDSA P-256 の鍵の証明書を受け付けません。対象は末端だけでなく、**ルート CA を含むチェーンのすべての証明書**です。付ける前に、次をすべて P-256 以外（`ecdsa-p384` など）にしてください。
     - 各サーバの `key_type`（mtls-agent の既定は `ecdsa-p256`）と、管理者の `key_type`
-    - 中間 CA の鍵（`mtlsctl intermediate csr` の `-key-type` の既定は `ecdsa-p256`）。P-256 なら、[中間 CA を更新する](#中間-ca-を更新する有効期限の前)手順で、P-384 などの中間 CA に先に移す
+    - 中間 CA の鍵（`mtlsctl intermediate csr` の `-key-type` の既定は `ecdsa-p256`）。P-256 なら、[中間 CA を更新する](#中間-ca-を更新する有効期限の前)手順で、P-384 などの中間 CA に先に移す。その手順 1 の `mtlsctl intermediate csr` には `-key-type ecdsa-p384` などを付ける（付けないと、また P-256 の中間 CA ができる）。
+      切り替えた直後は、古い中間 CA が署名した証明書が残っています（各サーバは次の更新で切り替わる。既定で最長 24 時間）。全サーバと管理者の証明書が新しい中間 CA のものになってから付けてください。急ぐときは各サーバで `sudo mtls-agent renew -force` を実行します。切り替わったことは、各サーバの `mtls-agent check` の「中間 CA:」の行の鍵（`ecdsa-p384` など）で確かめます
     - ルート CA の鍵（`mtlsctl root create` の既定は `ecdsa-p384` なので、既定のままなら対象外）。P-256 なら、[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で先に移す
 
     中間 CA が P-256 のまま付けると、mTLS の通信がすべて止まります。mtls-ca の ACME サーバの証明書も同じ中間 CA が署名しているので、mtls-agent は証明書を更新できなくなります（Go 1.27.5 で、中間 CA が P-256 のチェーンは `certificate chain is not allowed by GODEBUG setting tlsauth=no256ecc` で拒否された）。
