@@ -437,7 +437,12 @@ Go 1.27.5 以降は、従来の方式の優先順が P-384 → P-521 → X25519 
 - **GODEBUG の `tlskex` / `tlsauth`（Go 1.27.5 以降）**: プロセス全体の TLS で使える方式を限る設定で、`key_exchange`・`KeyExchange` より優先されます（`hybrid` / `cnsa2` にも効きます）。
   値は `all`（既定。限らない）/ `no256ecc` / `pq` です。mtls_manager はこれらを設定しません。鍵交換を限るには、まず `key_exchange` を使ってください（どの接続に効くかを設定ごとに決められます）。
   - `tlskex=pq`: 鍵交換を耐量子の方式（ハイブリッド方式と ML-KEM 単体）だけにします。`key_exchange: hybrid` を全部の接続にかけるのに近い働きです。`tlskex=no256ecc` は、それに P-384・P-521 を加えたものです。
-  - `tlsauth=no256ecc`: ECDSA P-256 の鍵の証明書を受け付けません。**mtls-agent の既定の `key_type`（`ecdsa-p256`）の証明書が使えなくなる**ので、先に全サーバの `key_type` を `ecdsa-p384` などにしてください。
+  - `tlsauth=no256ecc`: ECDSA P-256 の鍵の証明書を受け付けません。対象は末端だけでなく、**ルート CA を含むチェーンのすべての証明書**です。付ける前に、次をすべて P-256 以外（`ecdsa-p384` など）にしてください。
+    - 各サーバの `key_type`（mtls-agent の既定は `ecdsa-p256`）と、管理者の `key_type`
+    - 中間 CA の鍵（`mtlsctl intermediate csr` の `-key-type` の既定は `ecdsa-p256`）。P-256 なら、[中間 CA を更新する](#中間-ca-を更新する有効期限の前)手順で、P-384 などの中間 CA に先に移す
+    - ルート CA の鍵（`mtlsctl root create` の既定は `ecdsa-p384` なので、既定のままなら対象外）。P-256 なら、[ルート CA を入れ替える](#ルート-ca-を入れ替える)手順で先に移す
+
+    中間 CA が P-256 のまま付けると、mTLS の通信がすべて止まります。mtls-ca の ACME サーバの証明書も同じ中間 CA が署名しているので、mtls-agent は証明書を更新できなくなります（Go 1.27.5 で、中間 CA が P-256 のチェーンは `certificate chain is not allowed by GODEBUG setting tlsauth=no256ecc` で拒否された）。
   - `tlsauth=pq`: 証明書を ML-DSA だけに限ります。ルート CA を含むチェーンのすべての証明書の鍵が ML-DSA である必要があり、TLS 1.3 だけで使えます。Go 1.27 では Go と OpenSSL の間で ML-DSA の証明書が通じないので（[耐量子の署名（ML-DSA）へ移る](#耐量子の署名ml-dsaへ移る)）、Go どうしの構成に限られます。
   - どちらも実行中には変えられません（環境変数 `GODEBUG` か、ビルド時の `//go:debug` で指定します）。値が誤っていると、プロセスは起動時に止まります。
 

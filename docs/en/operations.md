@@ -438,7 +438,12 @@ Move in stages: `default` → `hybrid` → `cnsa2` (switching straight to `cnsa2
 - **GODEBUG `tlskex` / `tlsauth` (Go 1.27.5 and later)**: these restrict the methods allowed for all TLS in the process and take precedence over `key_exchange` / `KeyExchange` (they also apply with `hybrid` / `cnsa2`).
   The values are `all` (the default; no restriction), `no256ecc` and `pq`. mtls_manager does not set them. To restrict key exchange, use `key_exchange` first (it lets you decide which connections it applies to).
   - `tlskex=pq`: limits key exchange to post-quantum methods (the hybrids and ML-KEM on its own). It works much like applying `key_exchange: hybrid` to every connection. `tlskex=no256ecc` also allows P-384 and P-521.
-  - `tlsauth=no256ecc`: rejects certificates with ECDSA P-256 keys. **Certificates with mtls-agent's default `key_type` (`ecdsa-p256`) stop working**, so first move every server's `key_type` to `ecdsa-p384` or similar.
+  - `tlsauth=no256ecc`: rejects certificates with ECDSA P-256 keys. It applies not only to the end-entity certificate but to **every certificate in the chain, including the root CA**. Before setting it, move all of the following off P-256 (to `ecdsa-p384` or similar):
+    - every server's `key_type` (mtls-agent's default is `ecdsa-p256`) and the administrator's `key_type`
+    - the intermediate CA key (the default `-key-type` of `mtlsctl intermediate csr` is `ecdsa-p256`). If it is P-256, first move to a P-384 (or similar) intermediate CA with [Rotating the intermediate CA](#rotating-the-intermediate-ca-before-it-expires)
+    - the root CA key (the default of `mtlsctl root create` is `ecdsa-p384`, so it is not affected if you kept the default). If it is P-256, first move with [Rotating the root CA](#rotating-the-root-ca)
+
+    If you set it while the intermediate CA is still P-256, all mTLS communication stops. The certificate of mtls-ca's ACME server is signed by the same intermediate CA, so mtls-agent can no longer renew certificates (with Go 1.27.5, a chain with a P-256 intermediate CA was rejected with `certificate chain is not allowed by GODEBUG setting tlsauth=no256ecc`).
   - `tlsauth=pq`: limits certificates to ML-DSA. Every certificate in the chain, including the root CA, needs an ML-DSA key, and only TLS 1.3 can be used. With Go 1.27, ML-DSA certificates do not work between Go and OpenSSL ([Moving to post-quantum signatures (ML-DSA)](#moving-to-post-quantum-signatures-ml-dsa)), so this is limited to Go-only setups.
   - Neither can be changed while running (set them with the `GODEBUG` environment variable or with `//go:debug` at build time). An invalid value stops the process at startup.
 
