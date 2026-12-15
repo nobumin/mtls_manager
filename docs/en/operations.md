@@ -208,7 +208,7 @@ A larger number means stronger keys and larger certificates. The US CNSA 2.0 req
 Follow [Rotating the root CA](#rotating-the-root-ca) with these differences:
 
 1. In step 1, create the root CA with `-key-type ml-dsa-87` and the intermediate CA with `-key-type ml-dsa-65` (`ml-dsa-87` to match CNSA 2.0).
-2. After step 1 (before step 3), check against the table above that every server's ACME client and every peer support ML-DSA. The `version` command of mtls-agent, mtls-ca and mtlsctl (e.g. `mtls-agent version`) also shows the Go version they were built with (output example: `mtls-agent v1.2.3 (go1.27.4)`; Go 1.27 or later has support). Output without parentheses (e.g. `mtls-agent v1.2.3`) comes from a release that predates this display; check it with `go version <path to binary>`. For other Go-based clients such as lego and cert-manager, `go version <path to binary>` shows the Go version used to build them (Go is needed on the machine where you check). For OpenSSL, use `openssl version`. If any Go and OpenSSL-based software connect with mTLS (a Go application ⇔ nginx, etc.), do not go to step 3: with Go 1.27 they do not work, as the table above shows.
+2. After step 1 (before step 3), check against the table above that every server's ACME client and every peer support ML-DSA. The `version` command of mtls-agent, mtls-ca and mtlsctl (e.g. `mtls-agent version`) also shows the Go version they were built with (output example: `mtls-agent v1.2.3 (go1.27.5)`; Go 1.27 or later has support). Output without parentheses (e.g. `mtls-agent v1.2.3`) comes from a release that predates this display; check it with `go version <path to binary>`. For other Go-based clients such as lego and cert-manager, `go version <path to binary>` shows the Go version used to build them (Go is needed on the machine where you check). For OpenSSL, use `openssl version`. If any Go and OpenSSL-based software connect with mTLS (a Go application ⇔ nginx, etc.), do not go to step 3: with Go 1.27 they do not work, as the table above shows.
 3. Once the intermediate CA is switched in step 3, browsers without ML-DSA support cannot open the admin UI. If you keep using the admin UI from a browser, check that your browser supports ML-DSA before step 3, and keep the administrator's `key_type` ECDSA (see the "Admin UI (browser)" row in the table above).
 4. In step 4, set `key_type` of every server to `ml-dsa-65` (or `ml-dsa-87`), then run `sudo systemctl reload mtls-agent`.
 
@@ -374,6 +374,7 @@ Before replacing an algorithm, check which certificates and connections use whic
 
 Whether a connection is protected against attackers who record traffic now to decrypt it later depends on its key exchange.
 Go-to-Go connections use the post-quantum hybrid `X25519MLKEM768` by default with Go 1.27. Peers without support fall back to classical key exchange (`X25519` etc.).
+From Go 1.27.5, the preference order of classical key exchanges is P-384, P-521, X25519, then P-256. When Go is the client, a peer without post-quantum support may end up with `CurveP384` (confirmed with a Go 1.27.5 client and an OpenSSL 3.0.22 server; Go 1.27.4 used `X25519`). When Go is the server, an OpenSSL 3.0 client still got `X25519` (confirmed with a Go 1.27.5 server).
 
 - **Go applications**: log the algorithms of every connection whose handshake completed (after confirming that the peer holds its certificate's private key).
   Filter on the attribute `category=tls`; the `peer` of lines with `post_quantum_key_exchange=false` still connects with classical key exchange.
@@ -433,7 +434,19 @@ Move in stages: `default` → `hybrid` → `cnsa2` (switching straight to `cnsa2
 - **GODEBUG**: `GODEBUG=tlsmlkem=0` (or `tlssecpmlkem=0`) removes post-quantum methods from Go's defaults. If it is set while the policy is `default`,
   mtls-ca, mtls-agent and the `mtls` library log a warning ("post-quantum key exchange is disabled by GODEBUG"). mtls-ca and the `mtls` library check at startup (when creating the configuration);
   mtls-agent checks at startup and when it reloads its configuration (`systemctl reload`).
-  `hybrid` / `cnsa2` list the methods explicitly, so GODEBUG does not affect them.
+  `hybrid` / `cnsa2` list the methods explicitly, so `tlsmlkem` and `tlssecpmlkem` do not affect them.
+- **GODEBUG `tlskex` / `tlsauth` (Go 1.27.5 and later)**: these restrict the methods allowed for all TLS in the process and take precedence over `key_exchange` / `KeyExchange` (they also apply with `hybrid` / `cnsa2`).
+  The values are `all` (the default; no restriction), `no256ecc` and `pq`. mtls_manager does not set them. To restrict key exchange, use `key_exchange` first (it lets you decide which connections it applies to).
+  - `tlskex=pq`: limits key exchange to post-quantum methods (the hybrids and ML-KEM on its own). It works much like applying `key_exchange: hybrid` to every connection. `tlskex=no256ecc` also allows P-384 and P-521.
+  - `tlsauth=no256ecc`: rejects certificates with ECDSA P-256 keys. It applies not only to the end-entity certificate but to **every certificate in the chain, including the root CA**. Before setting it, move all of the following off P-256 (to `ecdsa-p384` or similar):
+    - every server's `key_type` (mtls-agent's default is `ecdsa-p256`) and the administrator's `key_type`
+    - the intermediate CA key (the default `-key-type` of `mtlsctl intermediate csr` is `ecdsa-p256`). If it is P-256, first move to a P-384 (or similar) intermediate CA with [Rotating the intermediate CA](#rotating-the-intermediate-ca-before-it-expires). Add `-key-type ecdsa-p384` or similar to `mtlsctl intermediate csr` in step 1 of that procedure (without it, you get another P-256 intermediate CA).
+      Right after the switch, certificates signed by the old intermediate CA remain (each server switches at its next renewal, up to 24 hours by default). Set `tlsauth` only after the certificates of every server and the administrator come from the new intermediate CA. To hurry, run `sudo mtls-agent renew -force` on each server. Check the switch on each server with the key in the "intermediate CA:" line of `mtls-agent check` (`ecdsa-p384` or similar)
+    - the root CA key (the default of `mtlsctl root create` is `ecdsa-p384`, so it is not affected if you kept the default). If it is P-256, first move with [Rotating the root CA](#rotating-the-root-ca)
+
+    If you set it while the intermediate CA is still P-256, all mTLS communication stops. The certificate of mtls-ca's ACME server is signed by the same intermediate CA, so mtls-agent can no longer renew certificates (with Go 1.27.5, a chain with a P-256 intermediate CA was rejected with `certificate chain is not allowed by GODEBUG setting tlsauth=no256ecc`).
+  - `tlsauth=pq`: limits certificates to ML-DSA. Every certificate in the chain, including the root CA, needs an ML-DSA key, and only TLS 1.3 can be used. With Go 1.27, ML-DSA certificates do not work between Go and OpenSSL ([Moving to post-quantum signatures (ML-DSA)](#moving-to-post-quantum-signatures-ml-dsa)), so this is limited to Go-only setups.
+  - Neither can be changed while running (set them with the `GODEBUG` environment variable or with `//go:debug` at build time). An invalid value stops the process at startup.
 
 ### Narrowing accepted algorithms (`algorithms`)
 
